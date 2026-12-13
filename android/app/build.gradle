@@ -1,0 +1,61 @@
+apply plugin: 'com.android.application'
+
+def signingFile = System.getenv('SUJIAN_KEYSTORE')
+def pageDirectory = rootProject.file('../dist')
+def bundledAssets = layout.buildDirectory.dir('generated/keyboard-assets')
+
+android {
+    namespace 'io.github.ethanslsj.sujian'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'io.github.ethanslsj.sujian'
+        minSdk 26
+        targetSdk 36
+        versionCode 20000
+        versionName '2.0.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        if (signingFile) {
+            release {
+                storeFile file(signingFile)
+                storePassword System.getenv('SUJIAN_STORE_PASSWORD')
+                keyAlias 'sujian'
+                keyPassword System.getenv('SUJIAN_STORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+        }
+        release {
+            if (signingFile) signingConfig signingConfigs.release
+        }
+    }
+    sourceSets.main.assets.srcDir bundledAssets
+    androidResources { noCompress += ['pack'] }
+}
+
+tasks.register('prepareKeyboardAssets', Sync) {
+    from(pageDirectory) {
+        include 'index.html', 'mark.svg', 'sujian*.png', 'sujian.webmanifest', 'licenses/**', 'dictionaries/extended.json.gz'
+        rename 'extended.json.gz', 'extended.pack'
+    }
+    into bundledAssets
+    inputs.file(rootProject.file('../src/data/extended-meta.json'))
+    doFirst {
+        for (String item in ['index.html', 'dictionaries/extended.json.gz', 'licenses/rime-ice.txt']) {
+            if (!new File(pageDirectory, item).isFile()) throw new GradleException('Missing dist assets. Run npm ci and npm run build in the project root.')
+        }
+        def metadata = new groovy.json.JsonSlurper().parse(rootProject.file('../src/data/extended-meta.json'))
+        def compressed = new File(pageDirectory, 'dictionaries/extended.json.gz').bytes
+        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(compressed).encodeHex().toString()
+        if (metadata.sha256 != digest) throw new GradleException('Dictionary checksum mismatch. Rebuild the web distribution.')
+    }
+}
+preBuild.dependsOn prepareKeyboardAssets

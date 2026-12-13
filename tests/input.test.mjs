@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { createServer } from 'vite'
+import { readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+
+// Use Vite's TS and raw text loaders so tests exercise the exact bundled dictionaries.
+const vite = await createServer({
+  configFile: false, logLevel: 'silent', appType: 'custom',
+  server: { middlewareMode: true, hmr: false, watch: null },
+  optimizeDeps: { noDiscovery: true },
+})
+after(() => vite.close())
+const { candidates, installExtension } = await vite.ssrLoadModule('/src/ime.ts')
+const { templateFrame, nextSlot, commandChoices } = await vite.ssrLoadModule('/src/math.ts')
+const { touchEvidence, decodeTouch } = await vite.ssrLoadModule('/src/spatial.ts')
+const { suggestEnglish } = await vite.ssrLoadModule('/src/spelling.ts')
+const { frame, deleteAt, typeSymbol, offsetBy } = await vite.ssrLoadModule('/src/text.ts')
+const { calculate, toLatex, typeset } = await vite.ssrLoadModule('/src/assistant.ts')
+const { validWords, remember, readLocal } = await vite.ssrLoadModule('/src/preferences.ts')
+const { changeBetween } = await vite.ssrLoadModule('/src/android.ts')
+const first = (letters, before = '', custom = []) => candidates(letters, before, custom, true)[0].text
+
+test('full spellings, partial input, initials and syllable boundaries', () => {
+  assert.equal(first('nihao'), '你好')
+  assert.equal(first('nih'), '你好')
+  assert.equal(first('nhm'), '你好吗')
+  assert.equal(first("xi'an"), '西安')
+  assert.equal(first('xian'), '先')
+  const prefix = candidates('nihao', '', [], true).find((c) => c.text === '你')
+  assert.equal('nihao'.slice(prefix.used), 'hao')
+})
+
+test('whole sentences and context-sensitive homophones', () => {
+  assert.equal(first('woxiangshuruyigeshuxuegongshi'), '我想输入一个数学公式')
+  assert.equal(first('wojintianxiangquchaoshimaidongxi'), '我今天想去超市买东西')
+  assert.equal(first('jintiantianqihenhao'), '今天天气很好')
+  assert.equal(first('yizhihanshu'), '已知函数')
+  assert.equal(first('zai'), '在')
+  assert.equal(first('zai', '明天'), '再')
+  assert.equal(first('jing', '北'), '京')
+})
+
+test('correction repairs adjacent keys and transpositions without losing literal input', () => {
+  for (const raw of ['nihap', 'nihoa']) {
+    const options = candidates(raw, '', [], true)
+    assert.equal(options[0].text, '你好')
+    assert.equal(options[0].kind, 'correction')
+    assert.ok(options.some((item) => item.kind === 'literal' && item.text === raw))
+    assert.ok(candidates(raw, '', [], false).every((item) => item.kind !== 'correction'))
+  }
+  assert.equal(first('woxiangqubeijinhwan'), '我想去北京玩')
+  assert.equal(candidates('shuxue', '', [], true)[0].kind, undefined)
+})
+
+test('custom words override frequencies and imported entries are bounded', () => {
+  const words = remember([], 'xian', '西安')
+  assert.equal(first('xian', '', words), '西安')
+  assert.equal(first('shi', '', remember(words, 'shi', '示', true)), '示')
+  assert.deepEqual(validWords([null, { code: '9', text: 'test' }, { code: 'a', text: 'a'.repeat(61) }]), [])
+})
+
+test('frequent single-character choices cannot split common words and sentences', () => {
+  const personal = [['shi','是'],['jian','见'],['jie','接'],['ni','你'],['hao','号']].map(([code,text]) => ({code,text,uses:1000}))
+  assert.equal(first('hao','',personal), '号')
+  assert.equal(first('shijie','',personal), '世界')
+  assert.equal(first('shijian','',personal), '时间')
+  assert.equal(first('nihaoshijie','',personal), '你好世界')
+  const pinned = remember(personal, 'ms', '明天下午三点', true)
+  assert.equal(remember(pinned, 'mingtian', '明天')[0].text, '明天下午三点')
+})
+
+test('opt-in fuzzy pinyin keeps exact readings first and respects explicit boundaries', () => {
+  for (const [code, match] of [['zongguo','中国'], ['sijie','世界'], ['lihao','你好']]) {
+    const options = candidates(code, '', [], true, true)
+    assert.equal(options[0].text, first(code))
+    assert.ok(options.some(c => c.kind === 'fuzzy' && c.text === match))
+    assert.ok(!candidates(code, '', [], true).some(c => c.kind === 'fuzzy'))
+  }
+  assert.equal(candidates("xi'an",'',[],true,true)[0].text, '西安')
+  assert.equal(first('nvhai'), '女孩')
+})
+
+test('uncommitted pinyin stays inside the keyboard and edits preserve suffixes and UTF-16 offsets', () => {
+  const d = frame('AB',1)
+  const typing = frame('AnihaoB',6,6,'nihao')
+  assert.equal(changeBetween(d, typing), null)
+  assert.deepEqual(changeBetween(typing,frame('A你好B',3)), {type:'edit',left:0,right:0,text:'你好',start:0,end:0})
+  const emoji = frame('A👨‍👩‍👧‍👦B',12)
+  assert.deepEqual(changeBetween(emoji,deleteAt(emoji)), {type:'edit',left:11,right:0,text:'',start:0,end:0})
+  assert.deepEqual(changeBetween(frame('a😀'),frame('a😎')), {type:'edit',left:2,right:0,text:'😎',start:0,end:0})
+  const fraction = templateFrame(frame(''), '(□)/(□)')
+  assert.deepEqual(changeBetween(frame(''),fraction), {type:'edit',left:0,right:0,text:'(□)/(□)',start:-6,end:-5})
+  assert.deepEqual(changeBetween(fraction,nextSlot(fraction)), {type:'select',start:4,end:5})
+})
+
+test('English and mixed input retain intended spellings', () => {
+  assert.equal(first('hello'), 'hello')
+  assert.equal(first('women'), '我们')
+  assert.equal(first('wozaiyongpythonbiancheng'), '我在用Python编程')
+  assert.equal(first('nihaohelloworld'), '你好hello world')
+  assert.equal(suggestEnglish('teh', '', []).fix, 'the')
+  assert.equal(suggestEnglish('teh', '', ['teh']).fix, '')
+  assert.equal(suggestEnglish('wo', 'hello ', []).options[0], 'world')
+})
+
+test('math mnemonics, paired symbols and word deletion', () => {
+  assert.ok(candidates('qiuhe', '', [], true).some((item) => item.text === '∑'))
+  assert.ok(candidates('pai', '', [], true).some((item) => item.text === 'π'))
+  const root = typeSymbol(frame(''), '√')
+  assert.equal(root.text, '√()')
+  assert.equal(root.start, 2)
+  assert.equal(typeSymbol(frame('12', 0, 2), '√').text, '√(12)')
+  assert.equal(typeSymbol(frame('r'), 'x²').text, 'r²')
+  assert.equal(typeSymbol(frame('1'), 'a⁄b').text, '1⁄')
+  assert.equal(deleteAt(frame('hello world'), true).text, 'hello ')
+  assert.equal(offsetBy('a\u0301b', 2, -1), 0)
+})
+
+test('local transformations produce Unicode, LaTeX and numeric output', () => {
+  assert.equal(typeset('x^2+y_1*4'), 'x² + y₁ × 4')
+  assert.equal(toLatex('eⁱᶿ = cos θ + i sin θ'), 'e^{i\\theta} = \\cos \\theta + i \\sin \\theta')
+  assert.equal(calculate('√(9) + 2²'), '7')
+  assert.equal(calculate('½ + 1⁄4'), '0.75')
+  assert.equal(toLatex('⅔'), '\\frac{2}{3}')
+  assert.equal(calculate('sin(π/2) + 2(3+4)'), '15')
+  assert.equal(calculate('1÷0'), '')
+  assert.equal(calculate('unknown(10)'), '')
+})
+
+test('math templates fill selected slots and do not nest dollar wrappers', () => {
+  const d = templateFrame(frame(''), '\\frac{□}{□}', true)
+  assert.equal(d.text, '$\\frac{□}{□}$')
+  assert.equal(d.text.slice(d.start, d.end), '□')
+  const next = nextSlot(d)
+  assert.ok(next.start > d.start)
+  assert.equal(nextSlot(next).start, d.start)
+  assert.equal(templateFrame(frame('$x$', 1, 2), '\\sqrt{□}', true).text, '$\\sqrt{x}$')
+  assert.equal(commandChoices('\\fr')[0].text, '\\frac{□}{□}')
+  const fraction = templateFrame(frame(''), '(□)/(□)')
+  const nested = typeSymbol(fraction, '√')
+  assert.equal(nested.text.slice(nested.start, nested.end), '□')
+  assert.equal(nested.text, '(√(□))/(□)')
+  const wrapped = typeSymbol(nested, '(')
+  assert.equal(wrapped.text.slice(wrapped.start, wrapped.end), '□')
+})
+
+test('grapheme deletion preserves emoji families and combining marks', () => {
+  assert.equal(deleteAt(frame('a👨‍👩‍👧‍👦')).text, 'a')
+  assert.equal(deleteAt(frame('a\u0301')).text, '')
+})
+
+test('both legacy dictionary formats import with bounded and stable priority', () => {
+  const imported = validWords({ lexicon: [{ key: 'sujian', text: '素键', count: 7 }], shortcuts: [{ trigger: 'dz', expansion: '实验室 B 座' }] })
+  assert.equal(imported.length, 2)
+  assert.equal(first('dz', '', imported), '实验室 B 座')
+  const manual = remember([], 'shuxue', '数学研究组', true)
+  assert.equal(first('shuxue', '', manual), '数学研究组')
+})
+
+test('corrupt storage falls back without passing objects into the text editor', () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  let raw = '{"text":"broken"}'
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => raw } })
+  try {
+    assert.equal(readLocal('draft', 'safe'), 'safe')
+    raw = '23'; assert.deepEqual(readLocal('settings', {}), {})
+    raw = '[]'; assert.equal(readLocal('draft', 'safe'), 'safe')
+    raw = 'false'; assert.equal(readLocal('started', true), false)
+    raw = '"saved draft"'; assert.equal(readLocal('draft', 'safe'), 'saved draft')
+    raw = 'not json'; assert.equal(readLocal('draft', 'safe'), 'safe')
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
+})
+
+test('touch probabilities help uncertain input but preserve exact pinyin and correction-off', () => {
+  const evidence = touchEvidence(40, 20, [{ key:'o', x:20,y:20,width:40,height:50 }, { key:'p',x:60,y:20,width:40,height:50 }])
+  assert.ok(Math.abs(evidence[0].p - evidence[1].p) < .001)
+  assert.equal(decodeTouch('nihap', '', [], true, evidence)[0].text, '你好')
+  assert.equal(decodeTouch('nihao', '', [], true, evidence)[0].text, '你好')
+  assert.ok(decodeTouch('nihap', '', [], false, evidence).every(c => c.kind !== 'correction'))
+})
+
+test('extended pack improves vocabulary while retaining core sentence ranking', () => {
+  const pack = JSON.parse(gunzipSync(readFileSync(new URL('../public/dictionaries/extended.json.gz', import.meta.url))))
+  assert.ok(pack.count > 500000)
+  installExtension(pack.dictionary, pack.hints)
+  try {
+    for (const [py, text] of [['limancaixiang', '黎曼猜想'], ['jiqixuexi','机器学习'], ['rengongzhineng','人工智能']]) {
+      assert.ok(candidates(py, '', [], true).some(c => c.text === text), py)
+    }
+    assert.equal(first('nihao'), '你好')
+    assert.equal(first('woxiangshuruyigeshuxuegongshi'), '我想输入一个数学公式')
+    assert.equal(first('wojintianxiangquchaoshimaidongxi'), '我今天想去超市买东西')
+    assert.equal(first('nihoa'), '你好')
+    assert.equal(first('jttqhh'), '今天天气很好')
+    assert.equal(first('zhongg'), '中国')
+    assert.equal(first('qingwenfujinyouditezhanma'), '请问附近有地铁站吗')
+    assert.equal(first('nihaoo'), '你好哦')
+    assert.equal(candidates('nihaoo','',[],true)[1].text, '你好')
+    const start = performance.now()
+    for (const py of ['ni','sh','zhongguo','limancaixiang','jintiantianqihenhao']) candidates(py, '', [], true)
+    assert.ok(performance.now() - start < 1000, 'dictionary lookup should be bounded')
+  } finally { installExtension('', '') }
+})

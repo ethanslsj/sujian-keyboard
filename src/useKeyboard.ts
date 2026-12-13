@@ -1,0 +1,393 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { predictNext, type Candidate } from './ime'
+import { decodeTouch, type TouchEvidence } from './spatial'
+import { commandChoices, mathValue, nextSlot, templateFrame } from './math'
+import { useExtension } from './extension'
+import { zhPunctuation, type Language, type Layout, type MathTab, type Shift } from './layouts'
+import { readLocal, remember, writeLocal, type usePreferences } from './preferences'
+import { isEnglish, suggestEnglish } from './spelling'
+import { deleteAt, frame, offsetBy, scriptOf, splice, typeSymbol, type Frame, type Script } from './text'
+import { changeBetween, send, type Session } from './android'
+
+const sample = '把想法写下来。\n从一句问候，到一个公式。\neⁱᶿ = cos θ + i sin θ'
+const keys: Record<string, string> = { Backspace: 'delete', Delete: 'forwardDelete', Enter: 'enter', ' ': 'space', Escape: 'escape' }
+const modKeys = new Set(['shift', 'greekShift', 'letters', 'abc', 'math', 'numbers', 'symbols', 'emoji', 'lang', 'hide', 'xⁿ', 'xₙ'])
+
+export function useKeyboard({ settings, words, setWords }: ReturnType<typeof usePreferences>, session?: Session) {
+  const extension = useExtension()
+  const [incognito, setIncognito] = useState(false)
+  const savedDocument = useRef<Frame | null>(null)
+  const lastSpace = useRef(0)
+  const [touch, setTouch] = useState<TouchEvidence | null>(null)
+  const [doc, setDoc] = useState(() => {
+    if (session) return frame('')
+    const initial = readLocal('started', false) ? '' : sample
+    return frame(settings.keepDraft ? readLocal('draft', initial) : initial)
+  })
+  const live = useRef(doc)
+  const past = useRef<Frame[]>([])
+  const future = useRef<Frame[]>([])
+  const reversible = useRef<Frame | null>(null)
+  const skipFix = useRef('')
+  const phrase = useRef({ code: '', text: '' })
+  const [language, setLanguage] = useState<Language>(session?.latin ? 'en' : 'zh')
+  const [layout, setLayout] = useState<Layout>(session?.numeric ? 'numbers' : 'letters')
+  const [shift, setShift] = useState<Shift>('off')
+  const [mathTab, setMathTab] = useState<MathTab>('常用')
+  const [greekCaps, setGreekCaps] = useState(false)
+  const [script, setScript] = useState<Script | null>(null)
+  const [hideSuggestions, setHideSuggestions] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const [hidden, setHidden] = useState(false)
+  const [physical, setPhysical] = useState('')
+  const releaseTimer = useRef<number | undefined>(undefined)
+  const lastShift = useRef(0)
+  const shiftTap = useRef(false)
+  const firstEdit = useRef(true)
+
+  useEffect(() => () => window.clearTimeout(releaseTimer.current), [])
+  useEffect(() => {
+    const id = session?.id
+    if (id === undefined) return
+    // The editor moved its own selection. Forget relative positions but keep the layout.
+    window.sujianCursor = updated => {
+      if (updated !== id) return
+      live.current = frame('')
+      phrase.current = {text:'', code:''}
+      skipFix.current = ''
+      reversible.current = null
+      setDoc(live.current)
+      setExpanded(false)
+      setScript(null)
+    }
+    return () => { delete window.sujianCursor }
+  }, [session?.id])
+  useEffect(() => {
+    if (incognito || session) return
+    if (!settings.keepDraft) {
+      writeLocal('draft', null)
+      return
+    }
+    const save = () => writeLocal('draft', live.current.text)
+    const id = window.setTimeout(save, 180)
+    window.addEventListener('pagehide', save)
+    return () => {
+      window.clearTimeout(id)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [doc.text, settings.keepDraft, incognito, session])
+
+  const before = doc.text.slice(0, doc.start - doc.py.length)
+  const englishWord = !incognito && !session?.privateField && !session?.latin && language === 'en' && layout === 'letters' && !doc.py && doc.start === doc.end && !hideSuggestions
+    ? before.slice(-32).match(/(?:^|[\s(，、。“‘\u3400-\u9fff])([A-Za-z][a-z]{1,25})$/)?.[1] || '' : ''
+  const choices = useMemo(() => !incognito && doc.py ? doc.py.startsWith('\\') ? commandChoices(doc.py) : decodeTouch(doc.py, before, words, settings.correct, touch, settings.fuzzy) : [], [doc.py, before, words, settings.correct, settings.fuzzy, extension.revision, incognito, touch])
+  const predictions = !incognito && !session?.privateField && !doc.py && !hideSuggestions && language === 'zh' && layout === 'letters' ? predictNext(before) : []
+  const english = useMemo(() => {
+    if (!englishWord || !settings.correct) return { options: [], fix: '' }
+    const personal = words.filter((w) => /^[A-Za-z]+$/.test(w.text)).map((w) => w.text)
+    return suggestEnglish(englishWord, before.slice(0, -englishWord.length), personal)
+  }, [englishWord, settings.correct, before, words])
+
+  function apply(next: Frame, mode: 'record' | 'merge' | 'restore' = 'record') {
+    const start = Math.max(0, Math.min(next.text.length, next.start))
+    next = { ...next, start, end: Math.max(start, Math.min(next.text.length, next.end)) }
+    const prev = live.current
+    if (session) {
+      const edit = changeBetween(prev, next)
+      if (edit) send(edit.type, session.id, edit)
+      if (next.text.length > 2048 && !next.py && next.start === next.end && next.start === next.text.length) next = frame(next.text.slice(-256))
+    }
+    const changed = prev.text !== next.text || prev.py !== next.py
+    if (!session && changed && mode === 'record') {
+      past.current.push(prev)
+      if (past.current.length > 150) past.current.shift()
+    }
+    if (changed && mode !== 'restore') future.current = []
+    if (changed && firstEdit.current) {
+      if (!incognito && !session) writeLocal('started', true)
+      firstEdit.current = false
+    }
+    if (!next.py) phrase.current = { text: '', code: '' }
+    if (!next.text) setScript(null)
+    setHideSuggestions(false)
+    setExpanded(false)
+    skipFix.current = ''
+    reversible.current = null
+    live.current = next
+    setDoc(next)
+  }
+
+  function history(redo = false) {
+    const source = redo ? future : past
+    const target = redo ? past : future
+    const previous = source.current.pop()
+    if (!previous) return
+    target.current.push(live.current)
+    apply(previous, 'restore')
+    setScript(null)
+    if (previous.py) { setLanguage('zh'); setLayout('letters') }
+  }
+
+  function select(start: number, end: number) {
+    const d = live.current
+    if (d.start === start && d.end === end) return
+    apply(frame(d.text, start, end), 'merge')
+  }
+
+  function move(delta: number) {
+    const { text, start, end } = live.current
+    if (session && live.current.py) return
+    if (session && (session.secret || (start === end && (start + delta < 0 || end + delta > text.length)))) {
+      send('move', session.id, { by: delta })
+      live.current = frame('')
+      setDoc(live.current)
+      return
+    }
+    const edge = delta < 0 ? start : end
+    const position = start === end ? offsetBy(text, edge, delta) : edge
+    select(position, position)
+  }
+
+  function insert(text: string) { apply(splice(live.current, text)) }
+
+  function toggleIncognito() {
+    if (!incognito) { savedDocument.current = live.current; apply(frame('')); setLanguage('en') }
+    else { apply(savedDocument.current || frame('')); savedDocument.current = null; setLanguage('zh') }
+    past.current = []; future.current = []; reversible.current = null
+    setIncognito(!incognito)
+    setLayout('letters')
+  }
+
+  function insertMath(value: string, latex = settings.latex) { apply(templateFrame(live.current, value, latex)) }
+
+  function replace(text: string) {
+    const d = live.current
+    if (d.start !== d.end) insert(text)
+    else apply(frame(text))
+  }
+
+  function choose(item: Candidate, suffix = '') {
+    const d = live.current
+    if (!d.py) return
+    const from = d.start - d.py.length
+    if (item.kind === 'template') {
+      apply(templateFrame(splice(d, '', from, d.end), item.text, true))
+      setLayout('math')
+      return
+    }
+    const rest = d.py.slice(item.used)
+    const value = item.text + rest + suffix
+    const combined = { code: phrase.current.code + item.code, text: phrase.current.text + item.text }
+    if (settings.learning && !incognito && item.kind !== 'literal' && item.text.length <= (session ? 8 : 24)) {
+      const typed = d.py.slice(0, item.used).replace(/'/g, '')
+      setWords((old) => {
+        let updated = remember(old, item.code, item.text)
+        if (item.kind === 'prediction' && typed.length >= 2 && !item.code.startsWith(typed) && item !== choices[0]) {
+          updated = remember(updated, typed, item.text)
+        }
+        if (rest || combined.text === item.text || combined.text.length > (session ? 8 : 12)) return updated
+        return remember(updated, combined.code, combined.text)
+      })
+    }
+    if (rest) phrase.current = combined
+    apply({ ...splice(d, value, from, d.end), py: suffix ? '' : rest })
+    if (item.kind === 'correction') reversible.current = d
+  }
+
+  function chooseEnglish(text: string, suffix = '', learn = true) {
+    const d = live.current
+    if (settings.learning && !incognito && learn) setWords((old) => remember(old, text.toLowerCase(), text))
+    apply(splice(d, text + suffix, d.start - englishWord.length))
+    reversible.current = d
+  }
+
+  function erase(word = false, forward = false) {
+    const d = live.current
+    if (!word && !forward && reversible.current) {
+      const original = reversible.current
+      if (session) apply(original, 'restore')
+      else history()
+      skipFix.current = original.text
+      return
+    }
+    if (d.py && !forward) {
+      const remaining = word ? '' : d.py.slice(0, -1)
+      const next = splice(d, remaining, d.start - d.py.length)
+      if (!remaining && past.current[past.current.length - 1]?.text === next.text) past.current.pop()
+      apply({ ...next, py: remaining }, 'merge')
+      return
+    }
+    if (session && !forward && d.start === 0 && d.end === 0) send('delete', session.id, { word })
+    else apply(deleteAt(d, word, forward))
+  }
+
+  function modifier(key: string) {
+    if (key === 'shift') {
+      const quick = performance.now() - lastShift.current < 430
+      lastShift.current = performance.now()
+      setShift(shift === 'off' ? 'once' : shift === 'once' && quick ? 'lock' : 'off')
+      return
+    }
+    if (key === 'greekShift') { setGreekCaps(!greekCaps); return }
+    if (key === 'hide') { if (session) send('hide', session.id); else setHidden(!hidden); return }
+    if (key === 'xⁿ' || key === 'xₙ') {
+      if (settings.latex) { insertMath(key === 'xⁿ' ? '^{□}' : '_{□}'); return }
+      const mode = key === 'xⁿ' ? 'sup' : 'sub'
+      const { start, end, text } = live.current
+      const selected = [...text.slice(start, end)].map((c) => scriptOf(c, mode))
+      if (selected.length && selected.every(Boolean)) { insert(selected.join('')); return }
+      setScript(script === mode ? null : mode)
+      return
+    }
+    if (doc.py) {
+      const variable = key === 'math' && /^(?:[a-z]|sin|cos|tan|ln|log|lim)$/.test(doc.py)
+      if (key !== 'lang' && !variable && choices[0]) choose(choices[0])
+      else apply({ ...live.current, py: '' })
+    }
+    setShift('off')
+    setScript(null)
+    setExpanded(false)
+    if (key === 'lang') setLanguage(language === 'zh' ? 'en' : 'zh')
+    if (key === 'math') setMathTab('常用')
+    setLayout(key === 'numbers' || key === 'symbols' || key === 'math' || key === 'emoji' ? key : 'letters')
+  }
+
+  function press(key: string, hardware = false, evidence?: TouchEvidence) {
+    const d = live.current
+    if (session && key === 'enter' && !d.py) {
+      if (session.action === '换行' && !session.secret) insert('\n')
+      else send('action', session.id)
+      return
+    }
+    if (session?.numeric) {
+      if (key === 'delete' || key === 'deleteWord') send('delete', session.id)
+      else if (key === 'left' || key === 'right') send('move', session.id, { by: key === 'left' ? -1 : 1 })
+      else if (/^[0-9]$/.test(key) || session.numberKeys.includes(key)) send('text', session.id, { text: key })
+      return
+    }
+    if (session?.secret) {
+      if (['shift','numbers','symbols','abc','hide','letters'].includes(key)) { modifier(key); return }
+      if (key === 'caps') { setShift('lock'); return }
+      if (key === 'delete' || key === 'deleteWord') { send('delete', session.id); return }
+      if (key === 'space' || [...key].length === 1) {
+        const text = key === 'space' ? ' ' : shift === 'off' ? key : key.toUpperCase()
+        send('text', session.id, { text })
+        if (shift === 'once') setShift('off')
+      }
+      return
+    }
+    setTouch(evidence || null)
+    if (key === 'nextSlot') { apply(nextSlot(d), 'merge'); return }
+    if (key === 'caps') { setShift('lock'); return }
+    if (modKeys.has(key)) { modifier(key); return }
+    if (key === 'delete' || key === 'deleteWord' || key === 'forwardDelete') { erase(key === 'deleteWord', key === 'forwardDelete'); return }
+    if (key === 'left' || key === 'right') { move(key === 'left' ? -1 : 1); return }
+    if (key === 'escape') {
+      if (expanded) setExpanded(false)
+      else if (d.py) erase(true)
+      else if (english.options.length) setHideSuggestions(true)
+      else if (script) setScript(null)
+      else if (layout !== 'letters') setLayout('letters')
+      else setHidden(!hidden)
+      return
+    }
+    if (script) {
+      const glyph = scriptOf(key, script)
+      if (glyph) { insert(glyph); return }
+      setScript(null)
+      if (key === 'space') return
+    }
+    if (d.py && hardware && /^[1-9]$/.test(key) && choices[Number(key) - 1]) {
+      choose(choices[Number(key) - 1])
+      return
+    }
+    if (key === 'space') {
+      const now = performance.now()
+      const double = settings.doubleSpace && now - lastSpace.current < 360 && /\S $/.test(before) && !doc.py && layout === 'letters'
+      lastSpace.current = now
+      if (double) { apply(splice(d, language === 'zh' ? '。' : '. ', d.start - 1)); lastSpace.current = 0; return }
+      if (d.py && choices[0]) {
+        const mixed = choices[0].kind === 'literal' && isEnglish(d.py)
+        choose(choices[0], mixed ? ' ' : '')
+      } else if (d === doc && english.fix && d.text === skipFix.current && settings.learning && !incognito) {
+        // Undo followed by a second space affirms the user's original spelling.
+        setWords((old) => remember(old, englishWord.toLowerCase(), englishWord))
+        insert(' ')
+      } else if (d === doc && english.fix && d.text !== skipFix.current) chooseEnglish(english.fix, ' ', false)
+      else insert(' ')
+      return
+    }
+    if (key === 'enter') {
+      if (d.py) apply({ ...d, py: '' })
+      else insert('\n')
+      return
+    }
+    if (!incognito && (key === '\\' || (d.py.startsWith('\\') && /^[a-zA-Z]$/.test(key)))) {
+      apply({ ...splice(d, key), py: d.py + key }, d.py ? 'merge' : 'record')
+      return
+    }
+    const chinese = !incognito && language === 'zh' && layout === 'letters'
+    if (hardware && chinese && zhPunctuation[key] && !/[0-9]$/.test(before)) key = zhPunctuation[key]
+    if (layout === 'letters' && shift !== 'off' && !hardware && /^[a-z]$/.test(key)) {
+      key = key.toUpperCase()
+      if (shift === 'once') setShift('off')
+    }
+    if (chinese && (/^[a-z]$/.test(key) || (key === "'" && d.py && !d.py.endsWith("'")))) {
+      apply({ ...splice(d, key), py: d.py + key }, d.py ? 'merge' : 'record')
+      return
+    }
+    if (d.py && /^(?:[a-z]|sin|cos|tan|ln|log|lim)$/.test(d.py) && /^(?:x²|x³|[+*/^=−×÷(])$/.test(key)) {
+      apply(typeSymbol(d, key))
+      return
+    }
+    if (d.py && choices[0] && !/^[A-Z]$/.test(key)) { choose(choices[0], key); return }
+    const value = mathValue(key, settings.latex)
+    if (!incognito && value && !d.py) insertMath(value)
+    else apply(typeSymbol(d, key))
+  }
+
+  function keyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    const key = e.key
+    if (key === 'Shift' && !e.repeat) { shiftTap.current = true; return }
+    shiftTap.current = false
+    if (e.ctrlKey || e.metaKey) {
+      switch (key.toLowerCase()) {
+        case 'z': history(e.shiftKey); break
+        case 'y': history(true); break
+        case ' ': press('lang'); break
+        case 'a': select(0, doc.text.length); break
+        case 'backspace': erase(true); break
+        case 'delete': erase(true, true); break
+        default: return
+      }
+      e.preventDefault()
+      return
+    }
+    if (key === 'Tab' && doc.text.includes('□')) { e.preventDefault(); apply(nextSlot(live.current, e.shiftKey), 'merge'); return }
+    if (e.altKey || key === 'Tab') return
+    if (key === 'ArrowDown' && doc.py) { setExpanded(true); e.preventDefault(); return }
+    if (key === 'ArrowUp' && expanded) { setExpanded(false); e.preventDefault(); return }
+    const id = keys[key] || (key.length === 1 ? key : '')
+    if (!id) return
+    e.preventDefault()
+    window.clearTimeout(releaseTimer.current)
+    setPhysical(id.toLowerCase())
+    releaseTimer.current = window.setTimeout(() => setPhysical(''), 160)
+    press(id, true)
+  }
+
+  function keyUp(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === 'Shift' && shiftTap.current && !e.ctrlKey && !e.metaKey && !e.altKey) press('lang')
+    shiftTap.current = false
+  }
+
+  return {
+    doc, layout, language, shift, hidden, english, choices, greekCaps, script, physical,
+    expanded, setExpanded, setHideSuggestions, mathTab, setMathTab, press, choose, chooseEnglish,
+    apply, select, move, insert, insertMath, replace, history, keyDown, keyUp, predictions, incognito, toggleIncognito,
+    session, canUndo: past.current.length > 0, canRedo: future.current.length > 0,
+  }
+}
+
+export type KeyboardController = ReturnType<typeof useKeyboard>

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="素键" />
+    <meta name="description" content="素键，融合中文整句输入、英文纠错和数学模板的本地触屏键盘。" />
+    <link rel="icon" href="./mark.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./sujian-192.png" />
+    <link rel="manifest" href="./sujian.webmanifest" />
+    <title>素键 · 文字与数理键盘</title>
+  </head>
+  <body>
+    <div id="root"><div style="padding:24px;font:16px/1.7 sans-serif;color:#5c6370">素键正在启动…<br><small id="startup-advice" hidden>若无法启动，请更新浏览器或 Android System WebView。</small></div></div>
+    <script>setTimeout(function(){var el=document.getElementById('startup-advice');if(el)el.hidden=false},7000)</script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

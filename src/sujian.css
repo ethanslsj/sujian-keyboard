@@ -1,0 +1,166 @@
+/* Original Sujian palette, with KeyFlow's native selection and accessible controls. */
+.app.sujian {
+  --canvas: #efefe9; --paper: #fff; --ink: #111113; --icon: #5c5c63; --muted: #74747d;
+  --dim: #aaaab2; --border: #e9e9ec; --soft: #f7f7f6; --accent: #2563eb;
+  --accent-ink: #2563eb; --peach: #eaf0fd; --card-radius: 0; --font-math: 'Key Math', 'Times New Roman', serif;
+  --ink-1: var(--ink); --ink-2: var(--icon); --ink-3: var(--muted); --accent-soft: var(--peach);
+  flex-direction: row; align-items: center; justify-content: center; gap: 70px; padding: 24px;
+  min-height: 580px; transition: none;
+}
+.app.sujian.dark { --canvas: #1b1c20; --paper: #121316; --ink: #f3f4f6; --icon: #a0a3ad; --muted: #9295a0; --dim: #61646e; --border: #26282e; --soft: #18191d; --accent: #72a4ff; --accent-ink: #8bb4ff; --peach: #25344c; }
+.sujian ::selection { background: #8bb4ff55; }
+.device { width: 400px; height: min(824px, calc(100dvh - 52px)); min-height: 530px; display: flex; flex-direction: column; background: var(--paper); border-radius: 36px; box-shadow: 0 0 0 8px #202125, 0 24px 60px -20px #0005; overflow: hidden; flex-shrink: 0; }
+.sujian .app-header { padding: 23px 20px 14px; gap: 6px; }
+.sujian .wordmark { display: flex; gap: 8px; font-size: 20px; letter-spacing: -.02em; }
+.brand-glyph { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 7px; color: var(--accent); background: var(--peach); }
+.sujian .brand-subtitle { display: none; }
+.sujian .header-actions { gap: 1px; }
+.sujian .header-actions .tool { width: 32px; height: 34px; min-width: 32px; padding: 6px; }
+.sujian .header-actions .tool svg { width: 18px; height: 18px; }
+.document-nav { display: flex; align-items: center; justify-content: space-between; padding: 8px 17px; border-bottom: 1px solid var(--border); }
+.view-tabs { display: flex; padding: 2px; background: var(--soft); border-radius: 8px; }
+.view-tabs button { padding: 5px 10px; font-size: 12px; border-radius: 6px; color: var(--icon); }
+.view-tabs button[aria-pressed=true] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px #0001; }
+.privacy-badge { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #278044; }
+.dark .privacy-badge { color: #8acb9d; }
+.privacy-badge.private { color: var(--accent); }
+.sujian .main { padding: 0; flex: 1; min-height: 0; align-items: stretch; position: relative; }
+.sujian .workspace, .sujian .workspace.wide { width: 100%; height: 100%; gap: 0; }
+.sujian .paper { --text-size: 17px; --inset: 22px; flex: 1; min-height: 100px; height: auto; border: 0; border-radius: 0; padding-top: 22px; margin: 0; box-shadow: none; animation: none; }
+.sujian .paper::before { display: none; }
+.note-heading { display: flex; justify-content: space-between; align-items: center; padding: 0 22px 15px; font-size: 12px; color: var(--muted); }
+.note-heading span:first-child { color: var(--ink); font-size: 15px; font-weight: 600; }
+.note-heading span:last-child { font-size: 10px; }
+.editor-container { display: flex; flex: 1; min-height: 0; }
+.visually-hidden-editor { display: none; }
+.sujian .writing, .sujian .placeholder { font-size: var(--text-size); line-height: 1.85; font-weight: 400; }
+.sujian .math-line { font-size: 1.28em; }
+.formatted-note { padding: 0 22px; flex: 1; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 17px; line-height: 2; }
+.sujian .editing-tools { padding: 9px 14px 12px; }
+.sujian .editing-tools .tool { height: 30px; width: 31px; min-width: 27px; padding: 6px; }
+.sujian .editing-tools .tool svg { width: 16px; height: 16px; }
+.sujian .editing-tools .copy { margin: 0 0 0 3px; background: transparent; padding: 6px; }
+.sujian .edit-count { font-size: 10px; margin: 0 5px; }
+.slot-button { font-size: 11px; color: var(--accent); padding: 3px 6px; background: var(--peach); border-radius: 5px; }
+.slot-button span { font-size: 10px; opacity: .7; }
+.keyboard-tools { display: flex; justify-content: space-between; padding: 4px 12px; background: var(--soft); border-top: 1px solid var(--border); min-height: 33px; }
+.keyboard-tools button { display: flex; justify-content: center; align-items: center; width: 28px; height: 25px; color: var(--icon); }
+.keyboard-state { font-size: 11px; color: var(--muted); margin-left: 6px; max-width: 235px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keyboard-tools .format-switch { width: auto; font-size: 11px; color: var(--accent); gap: 6px; padding: 0 6px; }
+.sujian .keyboard {
+  --shell: #e3e5ea; --shell-top: #eceef2; --rim: transparent; --rail-ink: #5c5c63; --key-face: #fff;
+  --key-bottom: #fff; --key-depth: #999ca4; --modifier: #ccd0d8; --modifier-bottom: #ccd0d8;
+  --modifier-edge: #999ca4; --key-ink: #111113; --hint: #737680; --key-gap: 5px; --edge-gap: 5px;
+  --key-radius: 6px; --height: clamp(45px, 6.6dvh, 55px); --rail: 42px; --depth: 1px; --spread: 0px;
+  margin: 0; background: var(--shell); padding: 0 3px 6px; border: 0; border-radius: 0; box-shadow: none; animation: none;
+}
+.sujian.dark .keyboard { --shell: #1a1b1f; --shell-top: #202126; --rail-ink: #b7b9c3; --key-face: #34363c; --key-bottom: #34363c; --key-depth: #08090a; --modifier: #24262b; --modifier-bottom: #24262b; --modifier-edge: #090a0c; --key-ink: #f3f4f6; --hint: #a0a3ad; box-shadow: none; }
+.sujian .rail { background: var(--shell-top); margin: 0 -3px 3px; height: var(--rail); padding: 0 5px; }
+.sujian .shortcuts, .sujian .candidate-bar, .sujian .math-tabs { gap: 4px; padding: 0 2px; }
+.sujian .math-switch { width: auto; padding: 0 6px; gap: 5px; font-size: 12px; }
+.sujian .fx { font-size: 21px; }
+.sujian .bar-action { min-width: 28px; width: 28px; }
+.sujian .bar-action svg { width: 18px; height: 18px; }
+.sujian .key { font-size: 21px; font-weight: 400; --outline: transparent; --cast: transparent; --shadow: transparent; }
+.sujian .key .cap { background: var(--face); box-shadow: 0 1px 0 var(--edge); }
+.sujian .key.homing .cap::after { display: none; }
+.sujian .key.letter .hint { font-size: 9px; top: 4px; right: 5px; }
+.sujian .key.modifier { font-size: 14px; }
+.sujian .key.return { --face: #2563eb; --face-bottom: #2563eb; --edge: #1d4ed8; }
+.sujian.dark .key.return { --face: #3b82f6; --edge: #2563eb; }
+.sujian .key.selected { --face: var(--peach); --edge: var(--accent); }
+.sujian .key.plain { font-size: 20px; }
+.sujian .key.plain .cap { background: transparent; box-shadow: none; }
+.sujian .quick-8, .sujian .quick-9, .sujian .quick-10 { display: none; }
+.sujian .key.space-key { font-size: 12px; }
+.sujian .key svg, .sujian .key svg.return-icon { width: 23px; }
+.sujian .key.math-key { font-size: 22px; }
+.sujian .math-key.small { font-size: 16px; }
+.sujian .bottom-row .modifier:nth-child(2) { font-size: 12px; }
+.sujian .bottom-row .symbol { font-size: 22px; }
+.sujian .language { font-size: 12px; }
+.sujian .math-tabs { overflow-x: auto; scrollbar-width: none; }
+.sujian .math-tabs button:not(.bar-action) { font-size: 12px; padding: 0 6px; min-width: 35px; }
+.sujian .emoji-choices { display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); grid-auto-rows: max(40px,var(--height)); overflow-y: auto; overscroll-behavior: contain; }
+.sujian .emoji-choices button { font: 25px/1 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif; touch-action: pan-y; border-radius: 9px; }
+.sujian .emoji-choices button:active { background: var(--modifier); }
+@media (max-width: 359px) { .sujian .quick-6, .sujian .quick-7 { display:none; } }
+.sujian .candidates button, .sujian .all-choices button { font-size: 18px; padding: 0 11px; }
+.sujian .candidates .literal { font-size: 15px; }
+.candidate-tag { color: var(--muted); font-size: 8px; margin-left: -5px; }
+.sujian .formulas { grid-template-columns: 1fr; gap: 0; }
+.sujian .formulas button { flex-direction: row; align-items: center; font-size: 11px; min-height: 42px; gap: 12px; }
+.sujian .formulas button span:last-child { font-size: 17px; }
+.sujian .formulas button span:first-child { width: 5em; }
+.phone-home { height: 24px; flex-shrink: 0; display: flex; justify-content: center; align-items: center; background: #e3e5ea; }
+.phone-home span { width: 112px; height: 4px; border-radius: 4px; background: #25262b; opacity: .8; }
+.dark .phone-home { background: #1a1b1f; }
+.dark .phone-home span { background: #fff; }
+.companion { width: 215px; color: var(--icon); padding-bottom: 18px; }
+.companion-mark { color: var(--accent); margin-bottom: 14px; }
+.companion h1 { color: var(--ink); font-size: 28px; font-weight: 650; margin-bottom: 12px; letter-spacing: .05em; }
+.companion-lead { color: var(--ink); font-size: 21px; line-height: 1.6; }
+.companion-rule { width: 32px; height: 1px; background: #c6c8cd; margin: 26px 0 22px; }
+.companion p:not(.companion-lead) { font-size: 13px; line-height: 1.9; margin-bottom: 19px; }
+.dictionary-link { display: flex; align-items: flex-start; gap: 9px; font-size: 13px; margin-top: 28px; text-align: left; color: var(--ink); }
+.dictionary-link svg { margin-top: 3px; }
+.dictionary-link .small { display: block; margin-top: 5px; font-size: 11px; color: var(--muted); }
+.companion-note { display: flex; align-items: center; gap: 6px; font-size: 10px; margin-top: 34px; color: var(--muted); }
+.sujian .toast { top: 25px; bottom: auto; font-size: 12px; }
+.math-font, .math-var, .math-op { font-family: var(--font-math); }
+.math-var { font-style: italic; }
+.math-slot { display: inline-block; width: .7em; height: .9em; border: 1px dashed var(--accent); background: var(--peach); border-radius: 2px; }
+.dictionary-pack { padding: 14px; background: var(--soft); border: 1px solid var(--border); border-radius: 12px; margin: 10px 0 16px; }
+.dictionary-pack strong { display: block; font-size: 15px; }
+.dictionary-pack p { font-size: 12px; line-height: 1.7; color: var(--muted); margin: 7px 0 12px; }
+.dictionary-pack .primary { font-size: 13px; height: 36px; }
+.dictionary-pack .pack-actions { display: flex; gap: 12px; align-items: center; }
+.dictionary-pack a { color: var(--accent); font-size: 11px; }
+@media (max-width: 740px) {
+  .app.sujian { padding: 0; min-height: 400px; display: block; }
+  .device { width: 100%; height: 100dvh; min-height: 400px; box-shadow: none; border-radius: 0; }
+  .companion { display: none; }
+  .sujian .app-header { padding: calc(12px + env(safe-area-inset-top)) 18px 10px; }
+  .phone-home { height: max(16px, env(safe-area-inset-bottom)); }
+  .phone-home span { display: none; }
+  .sujian .paper { padding-top: 19px; }
+  .sujian .keyboard { --height: clamp(46px, 7dvh, 62px); }
+  .sujian .key { font-size: clamp(19px, 5.2cqw, 24px); }
+}
+@media (max-height: 580px) and (orientation: landscape) {
+  .app.sujian { min-height: 300px; padding: 0; display: block; }
+  .device { height: 100dvh; min-height: 300px; width: 100%; border-radius: 0; box-shadow: none; }
+  .companion, .sujian .app-header, .document-nav, .note-heading, .phone-home { display: none; }
+  .sujian .keyboard { --height: 37px; --rail: 32px; }
+  .sujian .paper { min-height: 60px; padding-top: 8px; }
+  .sujian .editing-tools { padding-block: 2px; }
+  .sujian .key { font-size: 18px; }
+}
+@media (prefers-reduced-motion: reduce) { .sujian *, .sujian *::before, .sujian *::after { animation: none !important; transition: none !important; } }
+.app.sujian.ime {
+  --tools: clamp(31px, 11vh, 36px); --rail-h: clamp(33px, 14vh, 44px);
+  display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
+  gap: 0; min-height: 0; height: 100vh; padding: 0; overflow: hidden; background: var(--paper); container-type: inline-size;
+}
+.ime .keyboard-tools { height: var(--tools); min-height: 0; padding: 0 6px; gap: 2px; align-items: center; }
+.ime .keyboard-tools button { height: 100%; width: 36px; }
+.ime .keyboard-tools .format-switch { width: auto; font-size: 12px; }
+.ime .keyboard-state { flex: 1; min-width: 0; max-width: none; font-size: 12px; }
+.ime .keyboard-state.typing { color: var(--accent); font-size: 16px; }
+.sujian.ime .keyboard {
+  --rail: var(--rail-h); --height: calc((100vh - var(--tools) - var(--rail) - 9px) / 4);
+  padding: 0 3px 6px; margin: 0; --key-gap: 5px;
+}
+.sujian.ime .key.letter { font-size: clamp(17px, 5.2cqw, 23px); }
+.sujian.ime .keyboard.number-pad { --height: calc((100vh - var(--tools) - 9px) / 4); padding-top: 3px; }
+.sujian.ime .number-pad .symbol { font-size: clamp(21px, 9vh, 27px); }
+.ime .secret-symbols { display: flex; height: 100%; }
+.ime .secret-symbols .key { font-size: 16px; }
+.ime .enter-label { font-size: clamp(10px, 3cqw, 14px); font-weight: 550; }
+.ime .bar-action, .ime .math-tabs button, .ime .candidates button { min-height: 28px; }
+.ime .key.plain .key-preview, .ime .key.plain .alternates { bottom: auto; top: 100%; }
+@media (max-height: 245px) {
+  .sujian.ime .keyboard { --key-gap: 3px; }
+  .sujian.ime .key.letter, .sujian.ime .key.math-key { font-size: 17px; }
+  .sujian.ime .key.letter .hint { top: 2px; right: 6px; }
+}

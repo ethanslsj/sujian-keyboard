@@ -1,0 +1,235 @@
+package io.github.ethanslsj.sujian;
+
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.inputmethodservice.InputMethodService;
+import android.os.Build;
+import android.text.InputType;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayDeque;
+
+public final class KeyboardService extends InputMethodService {
+    private WebView web;
+    private TextView loading;
+    private boolean ready, visible, secret, numeric, privateField, latin;
+    private int generation, action, anchor, focus;
+    private String numberKeys;
+    private final ArrayDeque<Long> pendingPositions = new ArrayDeque<>();
+
+    @Override public boolean onEvaluateFullscreenMode() { return false; }
+
+    @Override public View onCreateInputView() {
+        releaseWeb();
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xffe3e5ea);
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.navigationBars());
+                view.setPadding(bars.left, 0, bars.right, bars.bottom);
+                return insets;
+            });
+        }
+        boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        float density = getResources().getDisplayMetrics().density;
+        int screenHeight = getResources().getConfiguration().screenHeightDp;
+        int height = landscape ? Math.min(226, Math.max(182, Math.round(screenHeight * .57f))) : Math.min(326, Math.max(244, Math.round(screenHeight * .414f)));
+        web = LocalPage.create(this, this::message);
+        web.setBackgroundColor(0xffe3e5ea);
+        web.setFocusable(false);
+        web.setFocusableInTouchMode(false);
+        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.round(height * density)));
+        loading = new TextView(this);
+        loading.setGravity(android.view.Gravity.CENTER);
+        loading.setTextColor(0xff506078);
+        loading.setText("素键  ·  正在准备键盘…");
+        loading.setOnClickListener(view -> getSystemService(InputMethodManager.class).showInputMethodPicker());
+        loading.postDelayed(() -> {
+            if (!ready && loading != null) loading.setText("键盘尚未就绪，请更新 Android System WebView\n点击这里切换输入法");
+        }, 7000);
+        root.addView(loading, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        web.loadUrl(LocalPage.ORIGIN + "index.html#ime");
+        return root;
+    }
+
+    @Override public void onStartInput(EditorInfo info, boolean restarting) {
+        super.onStartInput(info, restarting);
+        generation++;
+        pendingPositions.clear();
+        anchor = Math.min(info.initialSelStart, info.initialSelEnd);
+        focus = Math.max(info.initialSelStart, info.initialSelEnd);
+        int category = info.inputType & InputType.TYPE_MASK_CLASS;
+        int variant = info.inputType & InputType.TYPE_MASK_VARIATION;
+        boolean text = category == InputType.TYPE_CLASS_TEXT;
+        numeric = category == InputType.TYPE_CLASS_NUMBER || category == InputType.TYPE_CLASS_PHONE || category == InputType.TYPE_CLASS_DATETIME;
+        numberKeys = switch (category) {
+            case InputType.TYPE_CLASS_PHONE -> "+*#";
+            case InputType.TYPE_CLASS_DATETIME -> "/-:";
+            case InputType.TYPE_CLASS_NUMBER -> ((info.inputType & InputType.TYPE_NUMBER_FLAG_SIGNED) != 0 ? "-" : "")
+                + ((info.inputType & InputType.TYPE_NUMBER_FLAG_DECIMAL) != 0 ? "." : "");
+            default -> "";
+        };
+        secret = (text && (variant == InputType.TYPE_TEXT_VARIATION_PASSWORD || variant == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD || variant == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD))
+            || (category == InputType.TYPE_CLASS_NUMBER && variant == InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        latin = secret || numeric || (text && (variant == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variant == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS || variant == InputType.TYPE_TEXT_VARIATION_URI));
+        privateField = secret || (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 || (text && (info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0);
+        action = (info.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0 ? EditorInfo.IME_ACTION_NONE : info.imeOptions & EditorInfo.IME_MASK_ACTION;
+        if (visible) sendSession();
+    }
+
+    @Override public void onStartInputView(EditorInfo info, boolean restarting) {
+        super.onStartInputView(info, restarting);
+        visible = true;
+        sendSession();
+    }
+
+    @Override public void onFinishInputView(boolean finishing) {
+        visible = false;
+        generation++;
+        pendingPositions.clear();
+        if (ready && web != null) web.evaluateJavascript("window.sujianSession(null)", null);
+        super.onFinishInputView(finishing);
+    }
+
+    private String actionLabel() {
+        return switch (action) {
+            case EditorInfo.IME_ACTION_GO -> "前往";
+            case EditorInfo.IME_ACTION_SEND -> "发送";
+            case EditorInfo.IME_ACTION_SEARCH -> "搜索";
+            case EditorInfo.IME_ACTION_NEXT -> "下一项";
+            case EditorInfo.IME_ACTION_DONE -> "完成";
+            case EditorInfo.IME_ACTION_PREVIOUS -> "上一项";
+            default -> "换行";
+        };
+    }
+
+    private void sendSession() {
+        if (!ready || !visible || web == null) return;
+        try {
+            JSONObject data = new JSONObject().put("id", generation).put("secret", secret).put("privateField", privateField)
+                .put("numeric", numeric).put("numberKeys", numberKeys).put("latin", latin).put("action", actionLabel());
+            web.evaluateJavascript("window.sujianSession(" + data + ")", null);
+        } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
+    }
+
+    private static long position(int start, int end) { return ((long) start << 32) | (end & 0xffffffffL); }
+
+    private void expect(int start, int end) {
+        anchor = start;
+        focus = end;
+        if (pendingPositions.size() >= 24) pendingPositions.removeFirst();
+        pendingPositions.addLast(position(start, end));
+    }
+
+    @Override public void onUpdateSelection(int oldStart, int oldEnd, int newStart, int newEnd, int candidateStart, int candidateEnd) {
+        super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, candidateStart, candidateEnd);
+        int left = Math.min(newStart, newEnd), right = Math.max(newStart, newEnd);
+        long target = position(left, right);
+        if (pendingPositions.contains(target)) {
+            while (!pendingPositions.isEmpty() && pendingPositions.removeFirst() != target) { }
+            return;
+        }
+        if (anchor == left && focus == right) return;
+        anchor = left;
+        focus = right;
+        pendingPositions.clear();
+        if (visible && ready && !secret) web.evaluateJavascript("window.sujianCursor?.(" + generation + ")", null);
+    }
+
+    private void message(String raw) {
+        if (raw.equals("ready")) {
+            ready = true;
+            if (loading != null) loading.setVisibility(View.GONE);
+            sendSession();
+            return;
+        }
+        if (!visible || !ready) return;
+        InputConnection connection = getCurrentInputConnection();
+        if (connection == null) return;
+        try {
+            JSONObject request = new JSONObject(raw);
+            if (request.optInt("id", -1) != generation) return;
+            switch (request.getString("type")) {
+                case "hide" -> requestHideSelf(0);
+                case "picker" -> getSystemService(InputMethodManager.class).showInputMethodPicker();
+                case "settings" -> startActivity(new Intent(this, NotebookActivity.class).putExtra("settings", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                case "action" -> {
+                    if (action < EditorInfo.IME_ACTION_GO || action > EditorInfo.IME_ACTION_PREVIOUS || !connection.performEditorAction(action)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
+                }
+                case "delete" -> erase(connection, request.optBoolean("word"));
+                case "move" -> {
+                    int shift = request.optInt("by");
+                    for (int step = 0; step < Math.min(24, Math.abs(shift)); step++) sendDownUpKeyEvents(shift < 0 ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT);
+                }
+                case "select" -> {
+                    if (anchor >= 0 && !secret) {
+                        int start = Math.max(0, anchor + request.getInt("start"));
+                        int end = Math.max(start, anchor + request.getInt("end"));
+                        if (connection.setSelection(start, end)) expect(start, end);
+                    }
+                }
+                case "text" -> {
+                    String text = request.getString("text");
+                    if (text.length() <= 256) connection.commitText(text, 1);
+                }
+                case "edit" -> { if (!secret) edit(connection, request); }
+            }
+        } catch (JSONException ignored) { }
+    }
+
+    private void erase(InputConnection connection, boolean word) {
+        if (secret || anchor != focus) { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); return; }
+        CharSequence chunk = connection.getTextBeforeCursor(128, 0);
+        if (chunk == null || chunk.length() == 0) { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); return; }
+        String text = chunk.toString();
+        android.icu.text.BreakIterator iterator = word ? android.icu.text.BreakIterator.getWordInstance(java.util.Locale.CHINESE) : android.icu.text.BreakIterator.getCharacterInstance();
+        iterator.setText(text);
+        int split = iterator.preceding(text.length());
+        if (word && split > 0 && text.substring(split).trim().isEmpty()) split = iterator.preceding(split);
+        int count = text.length() - Math.max(0, split);
+        if (anchor >= count) expect(anchor - count, anchor - count);
+        connection.deleteSurroundingText(count, 0);
+    }
+
+    private void edit(InputConnection connection, JSONObject data) throws JSONException {
+        int left = data.getInt("left"), right = data.getInt("right");
+        int start = data.getInt("start"), end = data.getInt("end");
+        String text = data.getString("text");
+        if (left < 0 || right < 0 || left > 4096 || right > 4096 || text.length() > 4096) return;
+        int cursor = anchor < 0 ? -1 : Math.max(0, anchor - left) + text.length();
+        connection.beginBatchEdit();
+        try {
+            if (left > 0 || right > 0) connection.deleteSurroundingText(left, right);
+            if (!text.isEmpty() || anchor != focus) connection.commitText(text, 1);
+            if (cursor >= 0) {
+                int newStart = Math.max(0, cursor + start), newEnd = Math.max(newStart, cursor + end);
+                if (start != 0 || end != 0) connection.setSelection(newStart, newEnd);
+                expect(newStart, newEnd);
+            }
+        } finally { connection.endBatchEdit(); }
+    }
+
+    private void releaseWeb() {
+        ready = false;
+        if (web == null) return;
+        if (web.getParent() instanceof ViewGroup parent) parent.removeView(web);
+        web.destroy();
+        web = null;
+    }
+
+    @Override public void onDestroy() {
+        releaseWeb();
+        super.onDestroy();
+    }
+}

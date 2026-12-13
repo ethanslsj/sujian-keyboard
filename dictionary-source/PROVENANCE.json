@@ -1,0 +1,21 @@
+{
+  "project": "https://github.com/iDvel/rime-ice",
+  "license": "GPL-3.0, retain original file headers and source notices",
+  "files": [
+    {
+      "file": "base.dict.yaml.gz",
+      "upstream": "https://raw.githubusercontent.com/iDvel/rime-ice/main/cn_dicts/base.dict.yaml",
+      "downloaded": "2026-12-13",
+      "uncompressedBytes": 16609121,
+      "sha256": "6b5dc3b0663526166bb11a558876b857bc5e29a3e461dd6c31907715e9428edc"
+    },
+    {
+      "file": "41448.dict.yaml.gz",
+      "upstream": "https://raw.githubusercontent.com/iDvel/rime-ice/main/cn_dicts/41448.dict.yaml",
+      "downloaded": "2026-12-13",
+      "uncompressedBytes": 387353,
+      "sha256": "39102601365554433396fa64947010f5a15e7a2c27d22f6cce4d80775919e7bc"
+    }
+  ],
+  "changes": "Filtered invalid entries, removed core code/text duplicates, bounded source frequencies, encoded sorted rows and prefix/initial hints. Reproduce with scripts/build-lexicon.mjs. Runtime applies calibrated ranking."
+}

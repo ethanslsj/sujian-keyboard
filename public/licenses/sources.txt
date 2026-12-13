@@ -1,0 +1,34 @@
+Pinyin data: Rime pinyin-simp (pinyin_simp.dict.yaml), derived from the
+Android Open Source Project Pinyin IME. Apache 2.0, see rime-pinyin-simp.txt.
+https://github.com/rime/rime-pinyin-simp
+Modified: filtered, ordered by spelling and weight, and re-encoded as text
+with prefix, initial and character-pair indices by scripts/compile-pinyin.mjs.
+
+English word rankings: popular-english-words 1.0.2, Tim Koop. Used a subset.
+https://github.com/tkoop/popular-english-words
+Copyright (c) Tim Koop. ISC license:
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+Inter, Noto Sans SC, STIX Two Text, and STIX Two Math are bundled locally
+under the SIL Open Font License. Some files are subset or remapped for
+display of simplified Chinese and mathematical scripts.
+Optional extended Chinese dictionary: Rime Ice (雾凇拼音), downloaded 2026-12-13.
+https://github.com/iDvel/rime-ice
+Sources: cn_dicts/base.dict.yaml and cn_dicts/41448.dict.yaml.
+Upstream repository GPL-3.0 license is included as rime-ice.txt.
+Original source headers with upstream dataset credits are preserved in
+../../dictionary-source/*.dict.yaml.gz in the complete source distribution.
+Modification: filtered/merged/deduplicated, bounded frequencies, sorted text
+rows and prefix/initial indices, gzip JSON package. Corresponding source,
+SHA-256 provenance and reproducible build script are included in the source
+package (dictionary-source/ and scripts/build-lexicon.mjs).

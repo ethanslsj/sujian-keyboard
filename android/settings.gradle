@@ -1,0 +1,20 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = 'Sujian'
+include ':app'
+if (providers.gradleProperty('withTestEditor').isPresent()) {
+    include ':testeditor'
+    project(':testeditor').projectDir = file('../tests/android/editor')
+}
