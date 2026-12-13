@@ -32,3 +32,7 @@ Modification: filtered/merged/deduplicated, bounded frequencies, sorted text
 rows and prefix/initial indices, gzip JSON package. Corresponding source,
 SHA-256 provenance and reproducible build script are included in the source
 package (dictionary-source/ and scripts/build-lexicon.mjs).
+
+The local calculus, algebra and physics glossary is in src/data/science.txt.
+For Android speech libraries, the Mandarin model, licensing and model
+checksum, see android-speech.txt. The web notebook uses no speech model.

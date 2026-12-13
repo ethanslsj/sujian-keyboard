@@ -3,6 +3,28 @@ apply plugin: 'com.android.application'
 def signingFile = System.getenv('SUJIAN_KEYSTORE')
 def pageDirectory = rootProject.file('../dist')
 def bundledAssets = layout.buildDirectory.dir('generated/keyboard-assets')
+def voiceFile = rootProject.file('models/vosk-model-small-cn-0.22.zip')
+def voiceSha = '3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba'
+
+dependencies {
+    implementation 'com.alphacephei:vosk-android:0.3.75@aar'
+    implementation 'net.java.dev.jna:jna:5.18.1@aar'
+}
+
+tasks.register('prepareVoiceModel') {
+    outputs.file(voiceFile)
+    doLast {
+        if (!voiceFile.exists()) {
+            if (gradle.startParameter.offline) throw new GradleException("Missing ${voiceFile.name} in android/models")
+            voiceFile.parentFile.mkdirs()
+            def download = new File(voiceFile.parentFile, voiceFile.name + '.part')
+            def url = new URI("https://alphacephei.com/vosk/models/${voiceFile.name}").toURL()
+            url.withInputStream { stream -> download.withOutputStream { it << stream } }
+            if (java.security.MessageDigest.getInstance('SHA-256').digest(download.bytes).encodeHex().toString() != voiceSha) throw new GradleException('Voice download checksum mismatch')
+            java.nio.file.Files.move(download.toPath(), voiceFile.toPath())
+        }
+    }
+}
 
 android {
     namespace 'io.github.ethanslsj.sujian'
@@ -11,8 +33,10 @@ android {
         applicationId 'io.github.ethanslsj.sujian'
         minSdk 26
         targetSdk 36
-        versionCode 20000
-        versionName '2.0.0'
+        versionCode 20100
+        versionName '2.1.0'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64' }
+        testInstrumentationRunner 'io.github.ethanslsj.sujian.SpeechProbe'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -39,9 +63,15 @@ android {
     }
     sourceSets.main.assets.srcDir bundledAssets
     androidResources { noCompress += ['pack'] }
+    // Keep a single download for all supported CPUs, extracting only this
+    // phone's native libraries during installation.
+    packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 tasks.register('prepareKeyboardAssets', Sync) {
+    dependsOn 'prepareVoiceModel'
+    from(voiceFile) { rename { 'mandarin.pack' } }
+    inputs.property('voiceSha', voiceSha)
     from(pageDirectory) {
         include 'index.html', 'mark.svg', 'sujian*.png', 'sujian.webmanifest', 'licenses/**', 'dictionaries/extended.json.gz'
         rename 'extended.json.gz', 'extended.pack'
@@ -49,7 +79,8 @@ tasks.register('prepareKeyboardAssets', Sync) {
     into bundledAssets
     inputs.file(rootProject.file('../src/data/extended-meta.json'))
     doFirst {
-        for (String item in ['index.html', 'dictionaries/extended.json.gz', 'licenses/rime-ice.txt']) {
+        if (java.security.MessageDigest.getInstance('SHA-256').digest(voiceFile.bytes).encodeHex().toString() != voiceSha) throw new GradleException('Unexpected Mandarin model')
+        for (String item in ['index.html', 'dictionaries/extended.json.gz', 'licenses/rime-ice.txt', 'licenses/android-speech.txt', 'licenses/rime-pinyin-simp.txt']) {
             if (!new File(pageDirectory, item).isFile()) throw new GradleException('Missing dist assets. Run npm ci and npm run build in the project root.')
         }
         def metadata = new groovy.json.JsonSlurper().parse(rootProject.file('../src/data/extended-meta.json'))

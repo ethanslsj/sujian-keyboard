@@ -7,4 +7,5 @@ const notices = Object.entries(packages).map(([name, file]) => {
   const { version } = JSON.parse(readFileSync(new URL('package.json', dir), 'utf8'))
   return `${name} ${version}\n${readFileSync(new URL(file, dir), 'utf8').trim().replace(/\r\n/g, '\n')}\n`
 })
+notices.push(readFileSync(new URL('public/licenses/android-speech.txt', root), 'utf8').trim() + '\n')
 writeFileSync(new URL('public/licenses/components.txt', root), notices.join('\n---\n\n'))

@@ -23,14 +23,21 @@ import java.util.ArrayDeque;
 public final class KeyboardService extends InputMethodService {
     private WebView web;
     private TextView loading;
-    private boolean ready, visible, secret, numeric, privateField, latin;
+    private boolean ready, visible, secret, numeric, privateField, latin, voiceEligible;
     private int generation, action, anchor, focus;
     private String numberKeys;
     private final ArrayDeque<Long> pendingPositions = new ArrayDeque<>();
+    private VoiceInput voice;
 
     @Override public boolean onEvaluateFullscreenMode() { return false; }
 
+    @Override public void onCreate() {
+        super.onCreate();
+        voice = new VoiceInput(this, this::showVoice);
+    }
+
     @Override public View onCreateInputView() {
+        voice.enable(false);
         releaseWeb();
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xffe3e5ea);
@@ -65,6 +72,7 @@ public final class KeyboardService extends InputMethodService {
 
     @Override public void onStartInput(EditorInfo info, boolean restarting) {
         super.onStartInput(info, restarting);
+        voice.enable(false);
         generation++;
         pendingPositions.clear();
         anchor = Math.min(info.initialSelStart, info.initialSelEnd);
@@ -84,6 +92,7 @@ public final class KeyboardService extends InputMethodService {
             || (category == InputType.TYPE_CLASS_NUMBER && variant == InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         latin = secret || numeric || (text && (variant == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variant == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS || variant == InputType.TYPE_TEXT_VARIATION_URI));
         privateField = secret || (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 || (text && (info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0);
+        voiceEligible = text && !privateField && !latin;
         action = (info.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0 ? EditorInfo.IME_ACTION_NONE : info.imeOptions & EditorInfo.IME_MASK_ACTION;
         if (visible) sendSession();
     }
@@ -96,10 +105,30 @@ public final class KeyboardService extends InputMethodService {
 
     @Override public void onFinishInputView(boolean finishing) {
         visible = false;
+        voice.enable(false);
         generation++;
         pendingPositions.clear();
         if (ready && web != null) web.evaluateJavascript("window.sujianSession(null)", null);
         super.onFinishInputView(finishing);
+    }
+
+    @Override public void onFinishInput() {
+        voiceEligible = false;
+        voice.enable(false);
+        super.onFinishInput();
+    }
+
+    @Override public void onWindowHidden() {
+        voice.enable(false);
+        super.onWindowHidden();
+    }
+
+    private void showVoice(String phase, String text) {
+        if (!visible || !ready || web == null || !voiceEligible) return;
+        try {
+            JSONObject data = new JSONObject().put("id", generation).put("phase", phase).put("text", text);
+            web.evaluateJavascript("window.sujianVoice?.(" + data + ")", null);
+        } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
     }
 
     private String actionLabel() {
@@ -118,7 +147,7 @@ public final class KeyboardService extends InputMethodService {
         if (!ready || !visible || web == null) return;
         try {
             JSONObject data = new JSONObject().put("id", generation).put("secret", secret).put("privateField", privateField)
-                .put("numeric", numeric).put("numberKeys", numberKeys).put("latin", latin).put("action", actionLabel());
+                .put("numeric", numeric).put("numberKeys", numberKeys).put("latin", latin).put("action", actionLabel()).put("voiceEligible", voiceEligible);
             web.evaluateJavascript("window.sujianSession(" + data + ")", null);
         } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
     }
@@ -144,6 +173,7 @@ public final class KeyboardService extends InputMethodService {
         anchor = left;
         focus = right;
         pendingPositions.clear();
+        voice.cancel();
         if (visible && ready && !secret) web.evaluateJavascript("window.sujianCursor?.(" + generation + ")", null);
     }
 
@@ -155,15 +185,28 @@ public final class KeyboardService extends InputMethodService {
             return;
         }
         if (!visible || !ready) return;
-        InputConnection connection = getCurrentInputConnection();
-        if (connection == null) return;
         try {
             JSONObject request = new JSONObject(raw);
             if (request.optInt("id", -1) != generation) return;
-            switch (request.getString("type")) {
-                case "hide" -> requestHideSelf(0);
-                case "picker" -> getSystemService(InputMethodManager.class).showInputMethodPicker();
-                case "settings" -> startActivity(new Intent(this, NotebookActivity.class).putExtra("settings", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            String type = request.getString("type");
+            if (type.equals("hide") || type.equals("picker") || type.equals("settings")) voice.enable(false);
+            switch (type) {
+                case "voiceConfig" -> { voice.enable(voiceEligible && request.optBoolean("enabled")); return; }
+                case "voiceStart" -> { if (voiceEligible) voice.start(false); return; }
+                case "voiceStop" -> { voice.finish(); return; }
+                case "voiceCancel" -> { voice.cancel(); return; }
+                case "hide" -> { requestHideSelf(0); return; }
+                case "picker" -> { getSystemService(InputMethodManager.class).showInputMethodPicker(); return; }
+                case "settings" -> {
+                    startActivity(new Intent(this, NotebookActivity.class).putExtra("settings", true)
+                        .putExtra("microphone", voiceEligible && request.optBoolean("microphone"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return;
+                }
+            }
+            InputConnection connection = getCurrentInputConnection();
+            if (connection == null) return;
+            switch (type) {
                 case "action" -> {
                     if (action < EditorInfo.IME_ACTION_GO || action > EditorInfo.IME_ACTION_PREVIOUS || !connection.performEditorAction(action)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
                 }
@@ -229,6 +272,7 @@ public final class KeyboardService extends InputMethodService {
     }
 
     @Override public void onDestroy() {
+        voice.close();
         releaseWeb();
         super.onDestroy();
     }

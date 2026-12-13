@@ -180,3 +180,28 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Offline speech components distributed in the Android APK
+
+Vosk Android 0.3.75 (com.alphacephei:vosk-android), Alpha Cephei and contributors
+https://github.com/alphacep/vosk-api
+https://repo.maven.apache.org/maven2/com/alphacephei/vosk-android/0.3.75/
+Apache License, Version 2.0. The Android library is used unmodified.
+
+Java Native Access (JNA) 5.18.1, JNA contributors
+https://github.com/java-native-access/jna/tree/5.18.1
+https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/5.18.1/
+SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
+Distributed here under the Apache License, Version 2.0 option.
+
+Vosk lightweight Mandarin model vosk-model-small-cn-0.22, Alpha Cephei
+https://alphacephei.com/vosk/models
+https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip
+Apache License, Version 2.0. The archive is renamed to mandarin.pack in
+Android assets. Model weights and the original README are unchanged.
+SHA-256: 3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba
+
+The full Apache License, Version 2.0 is included in rime-pinyin-simp.txt
+in this directory and at https://www.apache.org/licenses/LICENSE-2.0.txt.

@@ -1,22 +1,40 @@
 # 素键 · Sujian
 
-一把可以在 Android 的聊天框、笔记和搜索栏里使用的中文键盘。灰白键面配蓝色首选词，常用数学符号就在字母上方。拼音、英文、数理和词库都在设备上运行。
+一把可以在 Android 的聊天框、笔记和搜索栏里使用的中文键盘。灰白键面配蓝色首选词，常用数学符号就在字母上方。拼音、英文、数理和普通话听写都在设备上运行。
 
-**[下载 Android APK · 2.0.0 · 10.7 MiB](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.0.0/Sujian-2.0.0.apk)**　[所有版本与校验文件](https://github.com/ethanslsj/sujian-keyboard/releases)　[报告问题](https://github.com/ethanslsj/sujian-keyboard/issues)
+**[下载 Android APK · 2.1.0 · 66.2 MiB](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.1.0/Sujian-2.1.0.apk)**　[版本说明与校验文件](https://github.com/ethanslsj/sujian-keyboard/releases/tag/v2.1.0)　[报告问题](https://github.com/ethanslsj/sujian-keyboard/issues)
 
 <p>
   <img src="screenshots/android-setup.png" width="30%" alt="首次启用素键" />
-  <img src="screenshots/android-pinyin.png" width="30%" alt="输入 jttqhh，首选今天天气很好" />
+  <img src="screenshots/android-mixed.png" width="30%" alt="输入 xxkjian，前两项为线性空间、信息空间" />
   <img src="screenshots/android-math.png" width="30%" alt="分式模板已选中分母，直接继续输入" />
 </p>
 
 ## 在手机上使用
 
-1. 用手机浏览器下载上方的 `.apk` 文件并安装。安装要求 Android 8.0 或更高版本，建议将 Android System WebView 更新到较新版本。
+1. 用手机浏览器下载上方的 `.apk` 文件并安装。支持 Android 8.0 及以上版本。已安装本仓库 2.0.0 正式版的用户可以直接覆盖升级，保留个人词库和设置。
 2. 打开素键，点「启用素键」，在系统输入法列表里打开素键。返回首页点「选择素键」。
 3. 点试打框，输入 `nihao` 后按空格，确认出现「你好」。在其他应用点输入框即可使用。地球按钮可切换到其他输入法。
 
 系统键盘使用 Android 的 `InputMethodService`，由本地 WebView 显示键面。若长时间停在启动界面，可点提示切换输入法，更新系统 WebView 后重试。已在 Android 15 模拟器验证，其他厂商系统和自绘编辑器可能存在差异。
+
+## 混拼和数理词库
+
+同一个词里可以混用首字母、部分拼音和完整音节。逐键输入 `xxkj` → `xxkji` → `xxkjia` → `xxkjian`，默认前两项都会保留「线性空间」和「信息空间」。经常选用的词会按本机学习记录调整顺序。也可以用 `x'x'k'jian` 明确分隔音节。
+
+基础词库收录了 [1,409 个数理术语](src/data/science.txt)，关闭扩展词库也可使用。
+
+| 学科 | 词数 | 试一试 |
+| --- | ---: | --- |
+| 微积分 | 488 | `echjfen` → 二重积分 |
+| 高等代数 | 393 | `tzxliang` → 特征向量，`xxkjiande` → 线性空间的 |
+| 物理 | 528 | `mkswfczu` → 麦克斯韦方程组，`xdefcheng` → 薛定谔方程 |
+
+## 气息输入和手动听写
+
+气息输入默认关闭，由手机的接近传感器触发。打开素键的「键盘设置 → 离线听写 → 气息输入」，允许使用麦克风。打开中文键盘，把手机上方的听筒靠近嘴边，等到显示「正在听」再说普通话。移开手机或说完停顿后，检查预览，点「确认输入」才会写入当前应用。也可以取消或重新听写。
+
+只想手动听写或手机没有接近传感器时，在同一设置页点「允许手动听写」，再点键盘上方的麦克风。首次听写会把内置语音模型解压到应用私有目录，加载需要一点时间。拒绝麦克风权限仍可正常打字。
 
 ## 常用操作
 
@@ -32,7 +50,9 @@
 
 ## 离线与隐私
 
-Android APK 未申请联网权限。约 6.5 万条基础字词和 526,489 条扩展记录随包提供，扩展包默认启用，约 8.5 MiB。首次加载期间可先使用基础输入。点「仅用基础词库」可以停用扩展。来源链接会交给外部浏览器打开。
+Android APK 未申请联网权限。66,685 条基础记录、526,489 条扩展记录和普通话语音模型随包提供。扩展包约 9.0 MiB，默认启用。首次加载期间可先使用基础词库，点「仅用基础词库」可停用扩展。来源链接会交给外部浏览器打开。
+
+麦克风仅用于本地听写，素键不保存或上传录音。密码框、数字框、隐私会话、英文模式或还有待选拼音时不启动听写。隐藏键盘或切换输入框会中止听写，未确认的文字会被丢弃。
 
 系统键盘将待选拼音保留在候选栏，确认后写入当前应用。为处理退格和移动光标，它会在内存中跟踪本次编辑，必要时读取光标前的一小段文字。系统键盘不保存正文草稿。默认会在本机记录选中的短词和确认保留的拼写。设置 → 本地模式可关闭学习，个人词库可单独删除或清空。
 
@@ -50,7 +70,9 @@ npm run build
 ./android/gradlew -p android :app:assembleDebug :app:lintDebug
 ```
 
-调试包位于 `android/app/build/outputs/apk/debug/app-debug.apk`，包名带 `.debug` 后缀。`npm start` 可单独运行网页版笔记，在浏览器打开 <http://localhost:4173>。Windows 也可在构建后双击 `Start-Sujian.cmd`。网页的扩展词库按需从部署站点下载，HTTPS 或 localhost 支持离线缓存。
+首次构建 Android 包时，Gradle 会从 [Vosk 官方站点](https://alphacephei.com/vosk/models)下载约 41.9 MiB 的中文模型，校验后缓存到 `android/models/`。调试包位于 `android/app/build/outputs/apk/debug/app-debug.apk`，包名带 `.debug` 后缀。
+
+`npm start` 可单独运行网页版笔记，在浏览器打开 <http://localhost:4173>。Windows 也可在构建后双击 `Start-Sujian.cmd`。网页的扩展词库按需从部署站点下载，HTTPS 或 localhost 支持离线缓存。气息输入和离线听写仅在 Android 系统键盘中提供。
 
 查看[维护和签名说明](MAINTENANCE.md)、[验证记录和复现步骤](VALIDATION.md)以及 [GitHub Actions](https://github.com/ethanslsj/sujian-keyboard/actions)。欢迎附上输入字母、预期候选、实际候选、Android 版本和 WebView 版本提交问题，请用虚构文本复现。
 
@@ -59,4 +81,5 @@ npm run build
 项目整合了素键和轻键的键面、词条、触控、编辑及公式功能。两份原工程没有提供覆盖全部应用代码的统一许可证。第三方材料分别遵循各自的许可，详见 [public/licenses](public/licenses)。
 
 - Rime pinyin-simp 基础数据采用 Apache 2.0，英文词频表采用 ISC，字体采用 SIL OFL。组件声明见 [components.txt](public/licenses/components.txt)。
+- Android 离线听写使用 Vosk、JNA 和 `vosk-model-small-cn-0.22`。版本、来源和 Apache 2.0 许可见 [android-speech.txt](public/licenses/android-speech.txt)。
 - 扩展包取自[雾凇拼音](https://github.com/iDvel/rime-ice)，按上游 GPL-3.0 和原始数据注释保留来源。[对应源数据](dictionary-source)、[散列及修改记录](dictionary-source/PROVENANCE.json)、[构建脚本](scripts/build-lexicon.mjs)和[许可全文](public/licenses/rime-ice.txt)随源码发布。

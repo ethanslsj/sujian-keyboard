@@ -1,5 +1,6 @@
 package io.github.ethanslsj.sujian;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
@@ -19,9 +20,11 @@ public final class NotebookActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> picker;
     private byte[] exportData;
+    private boolean pendingAutomatic;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        pendingAutomatic = saved != null && saved.getBoolean("pendingAutomatic");
         FrameLayout root = new FrameLayout(this);
         root.setFitsSystemWindows(true);
         web = LocalPage.create(this, this::message);
@@ -42,12 +45,23 @@ public final class NotebookActivity extends Activity {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
         }
         web.loadUrl(LocalPage.ORIGIN + "index.html" + (getIntent().getBooleanExtra("settings", false) ? "#settings" : "#notes"));
+        if (saved == null && getIntent().getBooleanExtra("microphone", false) && !VoiceInput.granted(this)) {
+            requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, 43);
+        }
     }
 
     private void message(String raw) {
         try {
             JSONObject request = new JSONObject(raw);
             switch (request.optString("type")) {
+                case "voiceStatus" -> voiceStatus();
+                case "voicePermission" -> {
+                    pendingAutomatic = request.optBoolean("automatic") && VoiceInput.sensor(this) != null;
+                    if (VoiceInput.granted(this)) setAutomatic(pendingAutomatic);
+                    else requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, 43);
+                }
+                case "voiceDisable" -> setAutomatic(false);
+                case "voiceSystem" -> startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
                 case "export" -> {
                     exportData = request.getString("data").getBytes(StandardCharsets.UTF_8);
                     Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -57,6 +71,38 @@ public final class NotebookActivity extends Activity {
                 case "source" -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/iDvel/rime-ice")));
             }
         } catch (Exception error) { Toast.makeText(this, "没有找到可处理此操作的应用", Toast.LENGTH_SHORT).show(); }
+    }
+
+    private void setAutomatic(boolean enabled) {
+        VoiceInput.options(this).edit().putBoolean("automatic", enabled).apply();
+        pendingAutomatic = false;
+        voiceStatus();
+    }
+
+    private void voiceStatus() {
+        if (web == null) return;
+        boolean granted = VoiceInput.granted(this);
+        boolean sensor = VoiceInput.sensor(this) != null;
+        boolean automatic = granted && sensor && VoiceInput.options(this).getBoolean("automatic", false);
+        web.evaluateJavascript("window.sujianVoiceOptions?.({granted:" + granted + ", sensor:" + sensor + ", automatic:" + automatic + "})", null);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        voiceStatus();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean("pendingAutomatic", pendingAutomatic);
+        super.onSaveInstanceState(state);
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == 43) {
+            setAutomatic(pendingAutomatic && VoiceInput.granted(this));
+            if (!VoiceInput.granted(this)) Toast.makeText(this, "未获得麦克风权限，仍可正常打字", Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {

@@ -8,13 +8,18 @@ export type Session = {
   privateField: boolean
   latin: boolean
   action: string
+  voiceEligible: boolean
 }
+
+export type VoiceState = { id: number; phase: 'idle' | 'permission' | 'preparing' | 'listening' | 'finishing' | 'review' | 'error'; text: string }
 
 declare global {
   interface Window {
     SujianHost?: { post(message: string): void }
     sujianSession?: (session: Session | null) => void
     sujianCursor?: (id: number) => void
+    sujianVoice?: (state: VoiceState) => void
+    sujianVoiceOptions?: (state: { granted: boolean; sensor: boolean; automatic: boolean }) => void
   }
 }
 

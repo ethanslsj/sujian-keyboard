@@ -147,6 +147,12 @@
 .ime .keyboard-tools .format-switch { width: auto; font-size: 12px; }
 .ime .keyboard-state { flex: 1; min-width: 0; max-width: none; font-size: 12px; }
 .ime .keyboard-state.typing { color: var(--accent); font-size: 16px; }
+.ime .voice-title { display: flex; gap: 6px; font-size: 14px; color: var(--accent); align-items: center; }
+.ime .voice-sheet { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 12px 22px 16px; gap: 10px; }
+.ime .voice-text { flex: 1; align-content: center; overflow-y: auto; text-align: center; font-size: clamp(16px, 6vh, 21px); line-height: 1.6; overflow-wrap: anywhere; }
+.ime .voice-actions { display: flex; justify-content: center; gap: 12px; }
+.ime .voice-actions button { border-radius: 12px; font-size: 15px; color: var(--accent); background: var(--soft); padding: 11px 22px; }
+.ime .voice-actions button:last-child { color: white; background: var(--accent); }
 .sujian.ime .keyboard {
   --rail: var(--rail-h); --height: calc((100vh - var(--tools) - var(--rail) - 9px) / 4);
   padding: 0 3px 6px; margin: 0; --key-gap: 5px;

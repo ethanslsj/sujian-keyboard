@@ -29,6 +29,7 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run benchmark
+      - run: npm run test:terms
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:ui
@@ -42,4 +43,4 @@ jobs:
       - name: Build the IME and test editor
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0'
-          ./android/gradlew -p android -PwithTestEditor :app:assembleDebug :app:lintDebug :testeditor:assembleDebug
+          ./android/gradlew -p android -PwithTestEditor :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :testeditor:assembleDebug

@@ -4,7 +4,8 @@ import { gzipSync, gunzipSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
 
 const root = new URL('../', import.meta.url)
-const existing = new Set(readFileSync(new URL('src/data/pinyin.txt', root), 'utf8').split('\n').map(l => l.split(' ').slice(0, 2).join(' ')))
+const base = readFileSync(new URL('src/data/pinyin.txt', root), 'utf8').trim().split('\n')
+const existing = new Set(base.map(l => l.split(' ').slice(0, 2).join(' ')))
 const additions = new Map()
 for (const file of process.argv.slice(2)) {
   const input = file.endsWith('.gz') ? gunzipSync(readFileSync(file)).toString('utf8') : readFileSync(file, 'utf8')
@@ -37,7 +38,28 @@ rows.forEach((r, i) => {
   for (let n = 1; n < Math.min(r.code.length, 7); n++) include('p' + r.code.slice(0, n), i, 8)
 })
 const packed = rows.map(r => `${r.code} ${r.text} ${r.frequency.toString(36)}${r.lengths ? ' ' + r.lengths : ''}`).join('\n')
-const packedHints = [...hints].map(([tag, ids]) => tag + ' ' + ids.map(i=>i.toString(36)).join(' ')).sort().join('\n')
+// Keep compact top suggestions for display. Overflow rows are consulted only when
+// more letters constrain a syllable, so a rare match isn't lost behind a hot initial.
+function withOverflow(lines, source) {
+  const used = new Set(lines.filter(line => line[0] === 'i').flatMap(line => line.split(' ').slice(1)))
+  const overflow = new Map()
+  source.forEach(({initials}, row) => {
+    const id = row.toString(36)
+    if (initials.length < 2 || used.has(id)) return
+    if (!overflow.has(initials)) overflow.set(initials, [])
+    overflow.get(initials).push(id)
+  })
+  return lines.concat([...overflow].map(([key, ids]) => `m${key} ${ids.join(' ')}`)).sort().join('\n')
+}
+const coreHints = new URL('src/data/hints.txt', root)
+const original = readFileSync(coreHints, 'utf8').trim().split('\n').filter(line => !line.startsWith('m'))
+writeFileSync(coreHints, withOverflow(original, base.map(line => {
+  const [code, , , lengths = ''] = line.split(' ')
+  let start = 0, initials = code[0]
+  for (const n of lengths) initials += code[start += Number(n)]
+  return { initials }
+})))
+const packedHints = withOverflow([...hints].map(([tag, ids]) => tag + ' ' + ids.map(i=>i.toString(36)).join(' ')), rows)
 const data = { version: 1, id: 'rime-ice-2026', count: rows.length, dictionary: packed, hints: packedHints }
 const bytes = gzipSync(JSON.stringify(data), { level: 9 })
 mkdirSync(new URL('public/dictionaries/', root), { recursive: true })

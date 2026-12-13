@@ -1,8 +1,8 @@
 {
   "id": "rime-ice-2026",
   "count": 526489,
-  "bytes": 8960586,
-  "sha256": "7458d6df8ecfe730a22f2828fdce627702d63ac022b087c70de4a00603b11d1c",
+  "bytes": 9431910,
+  "sha256": "f46deeed8955ca43b0a21b9e2e9e56661ac0ccfe517aab23071379278906175a",
   "source": "https://github.com/iDvel/rime-ice",
   "license": "GPL-3.0",
   "built": "2026-12-13"

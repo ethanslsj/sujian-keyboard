@@ -22,3 +22,5 @@ signing.properties
 *.key
 __pycache__/
 validation/
+android/models/
+android/app/src/androidTest/assets/probe.pcm

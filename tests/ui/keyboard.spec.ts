@@ -4,6 +4,27 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: '清空', exact: true }).click()
 })
+test('mixed spelling keeps both readings during typing, learning and deletion', async ({ page }) => {
+  const field = editor(page)
+  const options = page.locator('.candidates button')
+  await field.pressSequentially('xxk')
+  for (const key of 'jian') {
+    await field.press(key)
+    await expect(options.nth(0)).toHaveText('线性空间')
+    await expect(options.nth(1)).toHaveText('信息空间')
+  }
+  await options.nth(1).click()
+  await expect(field).toHaveText('信息空间')
+  await field.pressSequentially('xxkjian')
+  await expect(options.first()).toHaveText('信息空间')
+  await expect(options.nth(1)).toHaveText('线性空间')
+  await field.press('Backspace')
+  await options.filter({hasText: /^线性空间$/}).click()
+  await expect(field).toHaveText('信息空间线性空间')
+  await field.pressSequentially('echjfen')
+  await field.press('Space')
+  await expect(field).toHaveText('信息空间线性空间二重积分')
+})
 test('Chinese sentence, partial commits, correction, undo and redo', async ({ page }) => {
   const field = editor(page)
   await field.pressSequentially('nihao')

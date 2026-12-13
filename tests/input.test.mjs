@@ -11,7 +11,7 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 })
 after(() => vite.close())
-const { candidates, installExtension } = await vite.ssrLoadModule('/src/ime.ts')
+const { candidates, installExtension, scienceTerms } = await vite.ssrLoadModule('/src/ime.ts')
 const { templateFrame, nextSlot, commandChoices } = await vite.ssrLoadModule('/src/math.ts')
 const { touchEvidence, decodeTouch } = await vite.ssrLoadModule('/src/spatial.ts')
 const { suggestEnglish } = await vite.ssrLoadModule('/src/spelling.ts')
@@ -29,6 +29,57 @@ test('full spellings, partial input, initials and syllable boundaries', () => {
   assert.equal(first('xian'), '先')
   const prefix = candidates('nihao', '', [], true).find((c) => c.text === '你')
   assert.equal('nihao'.slice(prefix.used), 'hao')
+})
+
+function checkMixed() {
+  for (const raw of ['xxkj', 'xxkji', 'xxkjia', 'xxkjian', "x'x'k'j", "x'x'k'jian", 'xxkongjian']) {
+    const options = candidates(raw, '', [], true)
+    assert.deepEqual(options.slice(0, 2).map(item => item.text), ['线性空间', '信息空间'], raw)
+    assert.equal(options[0].code, 'xianxingkongjian')
+    assert.equal(options[0].used, raw.length)
+    assert.ok(options.some(c => c.kind === 'literal' && c.text === raw))
+  }
+  assert.ok(!candidates("xxkji'an", '', [], true).some(item => item.text === '线性空间'))
+  for (const [raw, expected] of [['xianxkjian', '线性空间'], ['bjdxue','北京大学'], ['rgzhneng','人工智能'],
+    ['xxkjiande','线性空间的'], ['jttqhenh','今天天气很好'], ['jttqhenha','今天天气很好'], ['jttqhenhao','今天天气很好']]) {
+    assert.equal(first(raw), expected, raw)
+  }
+  for (const raw of ['xxkj','xxkjian']) {
+    const preferred = remember([], raw, '信息空间')
+    const words = candidates(raw, '', preferred, false).map(item => item.text)
+    assert.equal(words[0], '信息空间')
+    assert.ok(words.slice(1, 5).includes('线性空间'), raw)
+  }
+}
+
+test('mixed spellings keep matching as each syllable is extended or separated', checkMixed)
+
+test('manual shortcuts accept separators and correction keeps full words selectable', () => {
+  const words = [{code:"xi'an", text:'西安市', uses:10, manual:true}]
+  assert.equal(first("xi'an", '', words), '西安市')
+  assert.equal(first('xxkjian', '', remember([], 'xxkjian', '自定义简码', true)), '自定义简码')
+  assert.ok(candidates('zhonggou', '', [], true).some(c => c.text === '中国' && c.kind === 'correction'))
+  assert.ok(!candidates('zhonggou', '', [], false).some(c => c.kind === 'correction'))
+  assert.equal(first('chonggou'), '重构')
+})
+
+test('scientific readings, polyphones and long terms work with the core alone', () => {
+  for (const [raw, text] of [['echjfen','二重积分'],['jihanshu','奇函数'],['wjfen','微积分'],
+    ['xxyshe','线性映射'],['tzxliang','特征向量'],['duichenjuzhen','对称矩阵'],['hanglieshi','行列式'],
+    ['yxwxxkjian','有限维线性空间'],['mkswfczu','麦克斯韦方程组'],['xdefcheng','薛定谔方程'],
+    ['jialilvebianhuan','伽利略变换'],['jiaodongliangshouhengdinglv','角动量守恒定律']]) {
+    assert.ok(candidates(raw, '', [], true).slice(0,5).some(c=>c.text === text && c.used === raw.length), raw)
+  }
+  assert.ok(new Set(scienceTerms.map(t => t.text)).size >= 1409)
+  for (const {spelling,text} of scienceTerms) {
+    const parts = spelling.split("'")
+    assert.equal(parts.length, [...text].length, text)
+    const codes = [parts.join('')]
+    if (parts.length >= 3) codes.push(parts.slice(0,-1).map(s=>s[0]).join('') + parts.at(-1))
+    for (const raw of codes) {
+      assert.ok(candidates(raw,'',[],true).slice(0,5).some(c=>c.text === text && c.used === raw.length), raw + ' → ' + text)
+    }
+  }
 })
 
 test('whole sentences and context-sensitive homophones', () => {
@@ -186,8 +237,15 @@ test('touch probabilities help uncertain input but preserve exact pinyin and cor
 test('extended pack improves vocabulary while retaining core sentence ranking', () => {
   const pack = JSON.parse(gunzipSync(readFileSync(new URL('../public/dictionaries/extended.json.gz', import.meta.url))))
   assert.ok(pack.count > 500000)
+  const includes = (raw,text) => candidates(raw, '', [], true).some(c => c.text === text)
+  assert.ok(!includes('jiajshan', '夹金山'))
   installExtension(pack.dictionary, pack.hints)
   try {
+    checkMixed()
+    assert.ok(includes('jiajshan', '夹金山'), 'overflow entry beyond the displayed initials')
+    assert.ok(includes('xyse', '象牙色'))
+    assert.ok(includes('lmcxiang', '黎曼猜想'))
+    assert.ok(includes('zhonggou', '中国'))
     for (const [py, text] of [['limancaixiang', '黎曼猜想'], ['jiqixuexi','机器学习'], ['rengongzhineng','人工智能']]) {
       assert.ok(candidates(py, '', [], true).some(c => c.text === text), py)
     }
@@ -201,7 +259,9 @@ test('extended pack improves vocabulary while retaining core sentence ranking', 
     assert.equal(first('nihaoo'), '你好哦')
     assert.equal(candidates('nihaoo','',[],true)[1].text, '你好')
     const start = performance.now()
-    for (const py of ['ni','sh','zhongguo','limancaixiang','jintiantianqihenhao']) candidates(py, '', [], true)
+    for (const py of ['ni','sh','zhongguo','limancaixiang','jintiantianqihenhao','xxkjian','jttqhenhao','a'.repeat(64),'xian'.repeat(16),'z'.repeat(193)]) candidates(py, '', [], true)
     assert.ok(performance.now() - start < 1000, 'dictionary lookup should be bounded')
   } finally { installExtension('', '') }
+  assert.ok(!includes('jiajshan', '夹金山'), 'disabling the extension clears mixed caches')
+  assert.equal(first('xxkjian'), '线性空间')
 })

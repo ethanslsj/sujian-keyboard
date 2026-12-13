@@ -1,7 +1,7 @@
 {
   "name": "sujian-merged-keyboard",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +10,7 @@
     "check": "tsc --noEmit",
     "test": "node --test tests/input.test.mjs",
     "benchmark": "node tests/benchmark.mjs",
+    "test:terms": "node tests/science.mjs",
     "test:ui": "playwright test",
     "test:edge": "node tests/independent/independent-e2e.mjs",
     "test:stress": "node tests/independent/long-input-stress.mjs 20",

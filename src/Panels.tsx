@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
-import { ArrowLeft, BookOpen, Check, ChevronRight, CircleHelp, Copy, Download, LockKeyhole, Plus, ShieldCheck, Trash2, Upload, X } from 'lucide-react'
+import { ArrowLeft, BookOpen, Check, ChevronRight, CircleHelp, Copy, Download, LockKeyhole, Mic, Plus, ShieldCheck, Trash2, Upload, X } from 'lucide-react'
 import { calculate, simplify, toLatex, typeset } from './assistant'
 import { feedback } from './Key'
 import { codeFor, remember, validWords, type Preferences, type usePreferences } from './preferences'
@@ -7,7 +7,7 @@ import { copyText } from './text'
 import type { KeyboardController } from './useKeyboard'
 import './panels.css'
 import { extensionMeta, loadExtension, removeExtension, useExtension } from './extension'
-import { coreWordCount } from './ime'
+import { coreWordCount, scienceTerms } from './ime'
 import { android, send } from './android'
 
 const titles = { settings: '键盘设置', privacy: '本地模式', dictionary: '个人词库', guide: '使用技巧', assistant: '输入助手' }
@@ -34,6 +34,26 @@ function Toggle({ title, hint, name, prefs }: { title: string; hint?: string; na
       <span>{title}{hint && <small>{hint}</small>}</span><span className="switch" />
     </button>
   )
+}
+
+function BreathInput() {
+  const [status, setStatus] = useState({ granted: false, sensor: false, automatic: false })
+  useEffect(() => {
+    window.sujianVoiceOptions = setStatus
+    send('voiceStatus')
+    return () => { delete window.sujianVoiceOptions }
+  }, [])
+  return <>
+    <h3>离线听写</h3>
+    <button role="switch" className="setting-row" aria-label="气息输入" aria-checked={status.automatic} disabled={!status.sensor}
+      onClick={() => status.automatic ? send('voiceDisable') : send('voicePermission', undefined, { automatic: true })}>
+      <span>气息输入<small>{status.sensor ? '中文键盘打开时，靠近听筒开始听写，移开后预览文字。' : '此设备没有接近传感器，可点麦克风手动听写。'}</small></span><span className="switch" />
+    </button>
+    <button className="setting-row" onClick={() => send(status.granted ? 'voiceSystem' : 'voicePermission')}>
+      <span>{status.granted ? '管理麦克风权限' : '允许手动听写'}<small>点键盘上的麦克风说普通话。本机识别，不保存录音，确认后才上屏。</small></span><Mic />
+    </button>
+    {!status.granted && <button className="panel-note" onClick={() => send('voiceSystem')}>没有出现授权提示？去系统设置开启</button>}
+  </>
 }
 
 function WordBook({ prefs }: { prefs: Prefs }) {
@@ -89,7 +109,7 @@ function WordBook({ prefs }: { prefs: Prefs }) {
     <>
       <div className="dictionary-pack">
         <strong>基础词库 · {(coreWordCount / 10000).toFixed(1)} 万条</strong>
-        <p>随应用提供，全拼、简拼与整句输入离线可用。</p>
+        <p>含微积分、高等代数和物理共 {scienceTerms.length} 条专业词。试试 xxkjian（线性空间）、echjfen（二重积分）。</p>
         <strong>扩展词库 · +{(extensionMeta.count / 10000).toFixed(1)} 万条</strong>
         <p>补充日常用语、专业词汇和生僻字。约 {(extensionMeta.bytes / 1048576).toFixed(1)} MiB，{android ? '随安装包提供，系统键盘与笔记共用。' : '按需下载并保存在本机。只下载词库文件，不上传输入内容。'}</p>
         <div className="pack-actions">
@@ -179,6 +199,8 @@ function Assistant({ input, close, notify }: { input: KeyboardController; close:
 }
 
 const tips = [
+  ['混合拼音', '每个音节都可以只打前几个字母。例如 xxkj、xxkjian 和 xianxkjian 都能找到“线性空间”。'],
+  ...(android ? [['气息输入', '在设置中开启后，打开中文键盘，将手机上方的听筒靠近嘴边。看到“正在听”再说话，移开后检查文字并确认。也可单独允许手动听写。']] : []),
   ['拼音选词', '输入全拼或首字母简拼，空格选首词。长按逗号分隔音节，回车保留原文。实体键盘也可以按数字选词。'],
   ['移动光标', '在空格键上左右滑动，也可以在文字中直接点按或拖选。'],
   ['数字与长按', '长按、上滑或下滑第一排字母输入角标数字。长按其他字母或常用符号，滑动选择更多字符。'],
@@ -222,6 +244,7 @@ export default function Panels({ panel, setPanel, preferences, input, notify }: 
         <div className="panel-body" key={panel}>
           {preferences.temporary && <p className="panel-note">本地存储不可用，设置和词库仅在本次页面内有效。</p>}
           {panel === 'settings' && <>
+            {android && <BreathInput />}
             <h3>按键反馈</h3>
             {toggle('haptics', '触感反馈', '在支持振动的设备上生效')}
             {toggle('sound', '按键音')}
