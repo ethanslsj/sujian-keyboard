@@ -25,6 +25,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle
+            android/gradle/wrapper/gradle-wrapper.properties
+            tests/android/editor/build.gradle
+            .github/workflows/central-mirror.gradle
       - run: npm ci
       - run: npm run check
       - run: npm test
@@ -43,4 +49,4 @@ jobs:
       - name: Build the IME and test editor
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0'
-          ./android/gradlew -p android -PwithTestEditor :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :testeditor:assembleDebug
+          ./android/gradlew -p android -I "$GITHUB_WORKSPACE/.github/workflows/central-mirror.gradle" -PwithTestEditor :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :testeditor:assembleDebug

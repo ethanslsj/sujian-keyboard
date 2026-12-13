@@ -1,0 +1,7 @@
+// Shared runners sometimes receive HTTP 429 from Maven Central. Prefer its
+// Google-hosted mirror on CI, retaining the project's repositories as fallback.
+def addMirror = { repositories ->
+    repositories.maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
+}
+beforeSettings { settings -> addMirror(settings.dependencyResolutionManagement.repositories) }
+beforeProject { project -> addMirror(project.buildscript.repositories) }
