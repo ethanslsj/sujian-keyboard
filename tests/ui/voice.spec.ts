@@ -3,6 +3,14 @@ import { test, expect, type Page } from '@playwright/test'
 // Exercise the production IME page with a fake native transport. The real
 // recognizer and system permission flow are tested separately on Android.
 const session = { id:7, secret:false, numeric:false, numberKeys:'', privateField:false, latin:false, action:'搜索', voiceEligible:true }
+async function switchEditor(page: Page, info: typeof session, enabled: boolean) {
+  await page.evaluate(data => window.sujianSession?.(data), info)
+  // Native capture can start only after the new editor has registered its
+  // voice callback. The microphone may still belong to the previous editor.
+  await page.waitForFunction(({ id, enabled }) => (window as any).sent.some(
+    (msg: any) => msg.type === 'voiceConfig' && msg.id === id && msg.enabled === enabled
+  ), { id: info.id, enabled })
+}
 async function show(page: Page, phase: string, text = '', id = session.id) {
   await page.evaluate(msg => window.sujianVoice?.(msg), {phase, text, id})
 }
@@ -17,7 +25,7 @@ test.beforeEach(async ({ page }) => {
   })
   await page.goto('/#ime')
   await page.waitForFunction(() => typeof window.sujianSession === 'function')
-  await page.evaluate(data => window.sujianSession?.(data), session)
+  await switchEditor(page, session, true)
   await expect(page.getByRole('button',{name:'离线听写'})).toBeVisible()
 })
 
@@ -31,14 +39,20 @@ test('voice preview never commits before confirmation or after switching editors
   await expect(page.getByRole('status')).toHaveText('今天')
   await page.getByText('结束听写').click()
   await show(page, 'review','今天天气很好')
+  await expect(page.getByRole('status')).toHaveText('今天天气很好')
   await page.getByText('取消').click()
   expect(await edits(page)).toEqual([])
+  await mic.click()
   await show(page,'review','来自上一个输入框')
-  await page.evaluate(data => window.sujianSession?.(data), {...session,id:8})
+  await expect(page.getByRole('status')).toHaveText('来自上一个输入框')
+  await switchEditor(page, {...session,id:8}, true)
   await expect(mic).toBeVisible()
   await show(page,'review','迟到的结果')
   await expect(page.getByText('确认输入')).toHaveCount(0)
+  await mic.click()
   await show(page,'review','今天天气很好',8)
+  await expect(page.getByRole('status')).toHaveText('今天天气很好')
+  await show(page,'review','过期的识别结果',7)
   expect(await edits(page)).toEqual([])
   await page.getByText('确认输入').click()
   expect(await edits(page)).toEqual([expect.objectContaining({id:8,type:'edit',text:'今天天气很好'})])
@@ -59,7 +73,7 @@ test('voice stays off during preedit, private mode, English and restricted field
   await page.locator('[data-key="lang"]').click()
   await expect(mic).toHaveCount(0)
   for (const info of [{id:8,secret:true,privateField:true,latin:true},{id:9,numeric:true,latin:true},{id:10,privateField:true}]) {
-    await page.evaluate(data => window.sujianSession?.(data), {...session,...info,voiceEligible:false})
+    await switchEditor(page, {...session,...info,voiceEligible:false}, false)
     await show(page,'review','无效结果',info.id)
     await expect(page.getByText('确认输入')).toHaveCount(0)
     await expect(mic).toHaveCount(0)
