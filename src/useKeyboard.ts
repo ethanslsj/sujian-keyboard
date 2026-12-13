@@ -52,13 +52,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     // The editor moved its own selection. Forget relative positions but keep the layout.
     window.sujianCursor = updated => {
       if (updated !== id) return
-      live.current = frame('')
-      phrase.current = {text:'', code:''}
-      skipFix.current = ''
-      reversible.current = null
-      setDoc(live.current)
-      setExpanded(false)
-      setScript(null)
+      resetExternal()
     }
     return () => { delete window.sujianCursor }
   }, [session?.id])
@@ -149,6 +143,17 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   }
 
   function insert(text: string) { apply(splice(live.current, text)) }
+
+  function resetExternal() {
+    live.current = frame('')
+    phrase.current = { code: '', text: '' }
+    skipFix.current = ''
+    reversible.current = null
+    setDoc(live.current)
+    setExpanded(false)
+    setScript(null)
+    setHideSuggestions(false)
+  }
 
   function toggleIncognito() {
     if (!incognito) { savedDocument.current = live.current; apply(frame('')); setLanguage('en') }
@@ -385,7 +390,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   return {
     doc, layout, language, shift, hidden, english, choices, greekCaps, script, physical,
     expanded, setExpanded, setHideSuggestions, mathTab, setMathTab, press, choose, chooseEnglish,
-    apply, select, move, insert, insertMath, replace, history, keyDown, keyUp, predictions, incognito, toggleIncognito,
+    apply, select, move, insert, insertMath, replace, resetExternal, history, keyDown, keyUp, predictions, incognito, toggleIncognito,
     session, canUndo: past.current.length > 0, canRedo: future.current.length > 0,
   }
 }

@@ -9,8 +9,11 @@ export type Session = {
   latin: boolean
   action: string
   voiceEligible: boolean
+  clipboardEligible: boolean
 }
 
+export type ClipItem = { key: string; text: string; pinned: boolean }
+export type ClipState = { enabled: boolean; items: ClipItem[]; notice: string }
 export type VoiceState = { id: number; phase: 'idle' | 'permission' | 'preparing' | 'listening' | 'finishing' | 'review' | 'error'; text: string }
 
 declare global {
@@ -18,6 +21,9 @@ declare global {
     SujianHost?: { post(message: string): void }
     sujianSession?: (session: Session | null) => void
     sujianCursor?: (id: number) => void
+    sujianClips?: (id: number, state: ClipState) => void
+    sujianClipCommit?: (id: number) => void
+    sujianNotePaste?: (text: string) => void
     sujianVoice?: (state: VoiceState) => void
     sujianVoiceOptions?: (state: { granted: boolean; sensor: boolean; automatic: boolean }) => void
   }

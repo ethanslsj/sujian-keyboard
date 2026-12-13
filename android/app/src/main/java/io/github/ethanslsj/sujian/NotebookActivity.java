@@ -21,6 +21,8 @@ public final class NotebookActivity extends Activity {
     private ValueCallback<Uri[]> picker;
     private byte[] exportData;
     private boolean pendingAutomatic;
+    private ClipboardHistory clips;
+    private boolean resumed, historyConfigured, historyAllowed, historyOpen;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -28,6 +30,11 @@ public final class NotebookActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setFitsSystemWindows(true);
         web = LocalPage.create(this, this::message);
+        clips = new ClipboardHistory(this, data -> {
+            if (!resumed || !historyAllowed || !historyOpen) return;
+            if (data.has("paste")) LocalPage.pasteClipInNote(web, data);
+            else LocalPage.showClips(web, 0, data);
+        });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> result, FileChooserParams params) {
                 if (picker != null) picker.onReceiveValue(null);
@@ -54,6 +61,13 @@ public final class NotebookActivity extends Activity {
         try {
             JSONObject request = new JSONObject(raw);
             switch (request.optString("type")) {
+                case "clipConfig" -> {
+                    historyConfigured = true;
+                    historyAllowed = request.optBoolean("allowed");
+                    historyOpen = request.optBoolean("open");
+                    if (resumed) clips.configure(historyAllowed, historyOpen);
+                }
+                case "clipAction" -> { if (resumed && historyAllowed) clips.command(request); }
                 case "voiceStatus" -> voiceStatus();
                 case "voicePermission" -> {
                     pendingAutomatic = request.optBoolean("automatic") && VoiceInput.sensor(this) != null;
@@ -89,7 +103,15 @@ public final class NotebookActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
+        if (historyConfigured) clips.configure(historyAllowed, historyOpen);
         voiceStatus();
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        clips.leave();
+        super.onPause();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -132,12 +154,13 @@ public final class NotebookActivity extends Activity {
     }
 
     private void goBack() {
-        web.evaluateJavascript("(() => {const dialog=document.querySelector('dialog[open]');if(!dialog)return false;(dialog.querySelector('.back') || dialog.querySelector('.close'))?.click();return true})()", closed -> {
+        web.evaluateJavascript("(() => {const dialog=document.querySelector('dialog[open]');const back=dialog?(dialog.querySelector('.back') || dialog.querySelector('.close')):document.querySelector('.clip-back');if(!back)return false;back.click();return true})()", closed -> {
             if (!"true".equals(closed)) finish();
         });
     }
 
     @Override protected void onDestroy() {
+        clips.leave();
         if (picker != null) picker.onReceiveValue(null);
         web.destroy();
         super.onDestroy();

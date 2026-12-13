@@ -87,9 +87,10 @@ interface EditorProps {
   input: KeyboardController
   fieldRef: RefObject<HTMLDivElement | null>
   active: boolean
+  onClipboard?: (text: string) => void
 }
 
-export default function Editor({ input, fieldRef, active }: EditorProps) {
+export default function Editor({ input, fieldRef, active, onClipboard }: EditorProps) {
   const { doc } = input
   const marker = useRef<HTMLDivElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
@@ -200,13 +201,21 @@ export default function Editor({ input, fieldRef, active }: EditorProps) {
           onPaste={(e) => {
             e.preventDefault()
             syncSelection()
-            input.insert(e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'))
+            const text = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n')
+            onClipboard?.(text)
+            input.insert(text)
+          }}
+          onCopy={() => {
+            const { start, end } = syncSelection()
+            if (start !== end) onClipboard?.(doc.text.slice(start, end))
           }}
           onCut={(e) => {
             const { start, end } = syncSelection()
             if (start === end) return
             e.preventDefault()
-            e.clipboardData.setData('text/plain', doc.text.slice(start, end))
+            const text = doc.text.slice(start, end)
+            e.clipboardData.setData('text/plain', text)
+            onClipboard?.(text)
             input.insert('')
           }}
           onDragOver={(e) => e.preventDefault()}

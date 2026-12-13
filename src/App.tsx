@@ -10,11 +10,13 @@ import { useKeyboard } from './useKeyboard'
 import { extensionMeta, loadExtension, useExtension } from './extension'
 import { coreWordCount } from './ime'
 import { android } from './android'
+import { ClipboardButton, ClipboardSheet, useClipboard } from './Clipboard'
 
 export default function App() {
   const preferences = usePreferences()
   const { settings, setSettings } = preferences
   const input = useKeyboard(preferences)
+  const clips = useClipboard(input)
   const extension = useExtension()
   const { doc, history } = input
   const field = useRef<HTMLDivElement>(null)
@@ -41,7 +43,8 @@ export default function App() {
     timeout.current = setTimeout(() => { setNotice(''); setCopiedText(null) }, 2500)
   }
   async function copy() {
-    if (await copyText(selected || doc.text)) { setCopiedText(doc.text); notify('已复制') }
+    const value = selected || doc.text
+    if (await copyText(value)) { clips.record(value); setCopiedText(doc.text); notify('已复制') }
     else notify('无法访问剪贴板，请长按文字复制')
   }
 
@@ -68,7 +71,7 @@ export default function App() {
           <section className="paper" aria-label="编辑区">
             <div className="note-heading"><span>{input.incognito ? '临时输入' : '随手记'}</span><span>{input.incognito ? '离开后清空' : '文字与数理，自然切换'}</span></div>
             <div className={preview ? 'editor-container visually-hidden-editor' : 'editor-container'}>
-              <Editor input={input} fieldRef={field} active={!panel && !preview} />
+              <Editor input={input} fieldRef={field} active={!panel && !preview} onClipboard={clips.record} />
             </div>
             {preview && <div className="formatted-note" aria-label="排版预览"><RichMathText text={doc.text || '还没有内容，回到笔记开始输入。'} /></div>}
             <div className="editing-tools flex items-center justify-between" onMouseDown={e => e.preventDefault()}>
@@ -91,11 +94,13 @@ export default function App() {
               <span className="keyboard-state">{doc.py ? doc.py : input.incognito ? '无痕 · 不学习' : input.layout === 'math' ? '数理输入' : input.language === 'zh' ? '全拼 / 简拼' : 'English'}</span>
             </div>
             <div className="flex items-center">
+              <ClipboardButton clips={clips} />
               {input.layout === 'math' && <button className="format-switch" aria-label="切换数学输出格式" onClick={() => setSettings({ ...settings, latex: !settings.latex })}>{settings.latex ? 'LaTeX' : '符号'}<span>⇄</span></button>}
               <button aria-label="切换排版预览" onClick={() => setPreview(!preview)}>{preview ? <EyeOff size={17} /> : <Eye size={17} />}</button>
             </div>
           </div>
           <Keyboard input={input} settings={settings} />
+          {clips.open && <ClipboardSheet clips={clips} web />}
           <div className="phone-home" aria-hidden="true"><span /></div>
         </div>
         {notice && <div role="status" className="toast">{notice}</div>}

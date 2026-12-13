@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 
 // Exercise the production IME page with a fake native transport. The real
 // recognizer and system permission flow are tested separately on Android.
-const session = { id:7, secret:false, numeric:false, numberKeys:'', privateField:false, latin:false, action:'搜索', voiceEligible:true }
+const session = { id:7, secret:false, numeric:false, numberKeys:'', privateField:false, latin:false, action:'搜索', voiceEligible:true, clipboardEligible:true }
 async function switchEditor(page: Page, info: typeof session, enabled: boolean) {
   await page.evaluate(data => window.sujianSession?.(data), info)
   // Native capture can start only after the new editor has registered its
@@ -78,5 +78,27 @@ test('voice stays off during preedit, private mode, English and restricted field
     await expect(page.getByText('确认输入')).toHaveCount(0)
     await expect(mic).toHaveCount(0)
   }
+  expect(await edits(page)).toEqual([])
+})
+
+test('clipboard blocks automatic listening and stale clips cannot cross editor sessions', async ({ page }) => {
+  const toggle = page.getByRole('button', {name:'剪贴板历史', exact:true})
+  const mic = page.getByRole('button', {name:'离线听写'})
+  const history = { enabled:true, notice:'', items:[{key:'a', text:'上个输入框', pinned:false}] }
+  await toggle.click()
+  await expect(mic).toHaveCount(0)
+  await page.evaluate(data => window.sujianClips?.(7, data), history)
+  await expect(page.getByText('上个输入框')).toBeVisible()
+  await show(page, 'listening')
+  await expect(page.getByText('正在听')).toHaveCount(0)
+  await switchEditor(page, {...session, id:8, secret:true, privateField:true, voiceEligible:false, clipboardEligible:false}, false)
+  await expect(toggle).toHaveCount(0)
+  await expect(page.getByText('上个输入框')).toHaveCount(0)
+  await switchEditor(page, {...session, id:9}, true)
+  await toggle.click()
+  await page.evaluate(data => window.sujianClips?.(7, data), history)
+  await expect(page.getByText('上个输入框')).toHaveCount(0)
+  await page.getByRole('button', {name:'返回键盘'}).click()
+  await expect(mic).toBeVisible()
   expect(await edits(page)).toEqual([])
 })

@@ -2,7 +2,7 @@ import { ArrowBigUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CornerDo
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 import { feedback, Key } from './Key'
-import { alternates, digits, emojiSets, formulas, mathLayouts, mathTabs, quickSymbols, row1, row2, row3 } from './layouts'
+import { alternates, digits, emojiSets, formulas, mathLayouts, mathShortcuts, mathTabs, quickSymbols, row1, row2, row3 } from './layouts'
 import type { Preferences } from './preferences'
 import { scriptOf } from './text'
 import type { KeyboardController } from './useKeyboard'
@@ -134,7 +134,7 @@ export default function Keyboard({ input, settings }: BoardProps) {
     )
   }
   return (
-    <section className="keyboard" aria-label="素键虚拟键盘" onMouseDown={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()}>
+    <section className={clsx('keyboard', { 'math-board': math })} aria-label="素键虚拟键盘" onMouseDown={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()}>
       <div className="rail">
         {input.session?.secret ? <div className="secret-symbols">{[...'1234567890'].map(symbolId => symbol(symbolId))}</div> : showWords ? <CandidateBar {...common} /> : math ? (
           <div className="math-tabs" aria-label="数理分类">
@@ -161,6 +161,12 @@ export default function Keyboard({ input, settings }: BoardProps) {
           </div>
         )}
       </div>
+      {math && <div className="math-shortcuts" role="group" aria-label="常用数理符号">
+        {mathShortcuts.map(id => {
+          const output = script && scriptOf(id, script) || id
+          return <Key key={id} id={id} {...common} options={alternates[id]} kind="plain" className={clsx({ scripted: output !== id })}>{output}</Key>
+        })}
+      </div>}
       <div className={clsx('keybed', { 'math-bed': math })}>
         {expanded && doc.py ? (
           <div className="all-choices" key={doc.py}>

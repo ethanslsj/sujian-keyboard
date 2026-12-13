@@ -36,8 +36,10 @@ def tap(x, y):
 
 
 keys = {' ': (542, 2105), 'delete': (995, 1945), 'enter': (995, 2105), 'lang': (860, 2105),
-        'shift': (90, 1945), 'math': (95, 1462), 'template': (800, 1462), 'frac': (78, 1640),
-        'ma': (543, 1949), 'mb': (690, 1949), 'next': (843, 2118), '.': (730, 2105)}
+        'shift': (90, 1945), 'math': (95, 1462), 'template': (767, 1462), 'frac': (78, 1723),
+        'ma': (543, 1992), 'mb': (690, 1992), 'next': (843, 2130), '.': (730, 2105)}
+for index, symbol in enumerate('+−×÷=()'):
+    keys[symbol] = (86 + index * 151, 1590)
 for row, x, y in [('qwertyuiop', 60, 1627), ('asdfghjkl', 116, 1783), ('zxcvbnm', 220, 1945)]:
     for index, char in enumerate(row):
         keys[char] = (x + 106 * index, y)
@@ -89,11 +91,15 @@ def start():
     time.sleep(1.8)
 
 
-def run():
+def require_emulator():
     if '1080x2340' not in shell('wm', 'size') or '440' not in shell('wm', 'density'):
         raise SystemExit('This test needs the 1080x2340 440dpi portrait emulator.')
     if 'io.github.ethanslsj.sujian' not in shell('settings', 'get', 'secure', 'default_input_method'):
         raise SystemExit('Enable and select Sujian before testing.')
+
+
+def run():
+    require_emulator()
     start()
     press(*'nihao')
     check('no unconfirmed pinyin sent to application', text('query'), '')
@@ -158,13 +164,18 @@ def run():
     press('lang', *'teh ')
     check('temporary privacy mode disables auto-correction', text('query'), 'teh ')
     start()
-    press('math', 'template', 'frac', 'ma', 'next', 'mb')
-    check('fraction with cursor slots', text('query'), '(a)/(b)')
+    press('math')
+    for x, symbol in zip((80, 218, 354, 490, 626, 762, 898), '+−×÷=()'):
+        tap(x, 1462)
+        press(symbol)
+    check('common operators work in all seven math categories', text('query'), '+−×÷=()')
+    press('template', 'frac', 'ma', 'next', 'mb')
+    check('fraction with cursor slots', text('query'), '+−×÷=()(a)/(b)')
     start()
     # Choose a fresh typo when exercising an in-place upgrade that learned 'teh'.
     typo = os.environ.get('SUJIAN_TEST_TYPO', 'teh')
-    if typo not in ('teh', 'thw'):
-        raise SystemExit('Use teh or thw for the English learning test.')
+    if typo not in ('teh', 'thw', 'hte'):
+        raise SystemExit('Use teh, thw or hte for the English learning test.')
     press('lang', *(typo + ' '))
     check('English auto-correction', text('query'), 'the ')
     press('delete')

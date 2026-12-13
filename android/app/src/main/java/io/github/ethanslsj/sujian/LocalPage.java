@@ -11,6 +11,8 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Collections;
@@ -29,6 +31,22 @@ final class LocalPage {
     }
 
     interface Listener { void handle(String message); }
+
+    private static String quote(String text) {
+        return JSONObject.quote(text).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+    }
+
+    static void showClips(WebView view, int id, JSONObject data) {
+        view.evaluateJavascript("window.sujianClips?.(" + id + ", JSON.parse(" + quote(data.toString()) + "))", null);
+    }
+
+    static void showClipCommit(WebView view, int id) {
+        view.evaluateJavascript("window.sujianClipCommit?.(" + id + ")", null);
+    }
+
+    static void pasteClipInNote(WebView view, JSONObject data) {
+        view.evaluateJavascript("window.sujianNotePaste?.(" + quote(data.optString("paste")) + ")", null);
+    }
 
     static final class Host {
         final WebView view;

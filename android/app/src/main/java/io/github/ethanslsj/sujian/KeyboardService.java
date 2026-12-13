@@ -28,16 +28,22 @@ public final class KeyboardService extends InputMethodService {
     private String numberKeys;
     private final ArrayDeque<Long> pendingPositions = new ArrayDeque<>();
     private VoiceInput voice;
+    private ClipboardHistory clips;
+    private boolean clipboardEligible;
 
     @Override public boolean onEvaluateFullscreenMode() { return false; }
 
     @Override public void onCreate() {
         super.onCreate();
         voice = new VoiceInput(this, this::showVoice);
+        clips = new ClipboardHistory(this, data -> {
+            if (visible && ready && clipboardEligible && web != null) LocalPage.showClips(web, generation, data);
+        });
     }
 
     @Override public View onCreateInputView() {
         voice.enable(false);
+        clips.leave();
         releaseWeb();
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xffe3e5ea);
@@ -73,6 +79,7 @@ public final class KeyboardService extends InputMethodService {
     @Override public void onStartInput(EditorInfo info, boolean restarting) {
         super.onStartInput(info, restarting);
         voice.enable(false);
+        clips.leave();
         generation++;
         pendingPositions.clear();
         anchor = Math.min(info.initialSelStart, info.initialSelEnd);
@@ -93,6 +100,8 @@ public final class KeyboardService extends InputMethodService {
         latin = secret || numeric || (text && (variant == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variant == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS || variant == InputType.TYPE_TEXT_VARIATION_URI));
         privateField = secret || (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 || (text && (info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0);
         voiceEligible = text && !privateField && !latin;
+        clipboardEligible = text && !privateField;
+        if (!clipboardEligible) clips.configure(false, false);
         action = (info.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0 ? EditorInfo.IME_ACTION_NONE : info.imeOptions & EditorInfo.IME_MASK_ACTION;
         if (visible) sendSession();
     }
@@ -105,6 +114,7 @@ public final class KeyboardService extends InputMethodService {
 
     @Override public void onFinishInputView(boolean finishing) {
         visible = false;
+        clips.leave();
         voice.enable(false);
         generation++;
         pendingPositions.clear();
@@ -114,12 +124,17 @@ public final class KeyboardService extends InputMethodService {
 
     @Override public void onFinishInput() {
         voiceEligible = false;
+        clipboardEligible = false;
+        clips.leave();
         voice.enable(false);
         super.onFinishInput();
     }
 
     @Override public void onWindowHidden() {
+        visible = false;
+        clips.leave();
         voice.enable(false);
+        if (ready && web != null) web.evaluateJavascript("window.sujianSession(null)", null);
         super.onWindowHidden();
     }
 
@@ -147,7 +162,8 @@ public final class KeyboardService extends InputMethodService {
         if (!ready || !visible || web == null) return;
         try {
             JSONObject data = new JSONObject().put("id", generation).put("secret", secret).put("privateField", privateField)
-                .put("numeric", numeric).put("numberKeys", numberKeys).put("latin", latin).put("action", actionLabel()).put("voiceEligible", voiceEligible);
+                .put("numeric", numeric).put("numberKeys", numberKeys).put("latin", latin).put("action", actionLabel()).put("voiceEligible", voiceEligible)
+                .put("clipboardEligible", clipboardEligible);
             web.evaluateJavascript("window.sujianSession(" + data + ")", null);
         } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
     }
@@ -189,8 +205,32 @@ public final class KeyboardService extends InputMethodService {
             JSONObject request = new JSONObject(raw);
             if (request.optInt("id", -1) != generation) return;
             String type = request.getString("type");
-            if (type.equals("hide") || type.equals("picker") || type.equals("settings")) voice.enable(false);
+            if (type.equals("hide") || type.equals("picker") || type.equals("settings")) {
+                voice.enable(false);
+                clips.leave();
+            }
             switch (type) {
+                case "clipConfig" -> {
+                    clips.configure(clipboardEligible && request.optBoolean("allowed"), request.optBoolean("open"));
+                    return;
+                }
+                case "clipAction" -> { if (clipboardEligible) clips.command(request); return; }
+                case "clipPaste" -> {
+                    if (!clipboardEligible || !request.has("key")) return;
+                    String value = clips.text(request.getString("key"));
+                    if (value == null) return;
+                    InputConnection target = getCurrentInputConnection();
+                    if (target == null) return;
+                    int start = anchor < 0 || focus < 0 ? -1 : Math.min(anchor, focus);
+                    target.beginBatchEdit();
+                    try {
+                        if (target.commitText(value, 1)) {
+                            if (start >= 0) expect(start + value.length(), start + value.length());
+                            LocalPage.showClipCommit(web, generation);
+                        }
+                    } finally { target.endBatchEdit(); }
+                    return;
+                }
                 case "voiceConfig" -> { voice.enable(voiceEligible && request.optBoolean("enabled")); return; }
                 case "voiceStart" -> { if (voiceEligible) voice.start(false); return; }
                 case "voiceStop" -> { voice.finish(); return; }
@@ -272,6 +312,7 @@ public final class KeyboardService extends InputMethodService {
     }
 
     @Override public void onDestroy() {
+        clips.leave();
         voice.close();
         releaseWeb();
         super.onDestroy();

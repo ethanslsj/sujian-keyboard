@@ -81,6 +81,54 @@
 .sujian .language { font-size: 12px; }
 .sujian .math-tabs { overflow-x: auto; scrollbar-width: none; }
 .sujian .math-tabs button:not(.bar-action) { font-size: 12px; padding: 0 6px; min-width: 35px; }
+.sujian .math-board { --symbol-row: clamp(29px, calc(var(--height) * .79), 44px); }
+.math-shortcuts { display: flex; height: var(--symbol-row); margin: -3px -3px 3px; padding: 0 4px; background: var(--shell-top); border-top: 1px solid var(--border); }
+.sujian .math-shortcuts .key { color: var(--key-ink); font-size: clamp(18px, calc(var(--symbol-row) * .6), 24px); }
+.sujian .math-shortcuts .key.scripted { color: var(--accent-ink); }
+.sujian .math-shortcuts .key { --key-gap: 2px; --depth: 0px; }
+.sujian .math-shortcuts .key .cap { inset: 1px 2px; box-shadow: none; }
+.math-shortcuts .key + .key .cap { border-left: 1px solid color-mix(in srgb, var(--key-ink) 10%, transparent); border-radius: 0; }
+.sujian .math-bed { height: calc(var(--height) * 4 - var(--symbol-row)); }
+.sujian .math-bed .key-row { height: 25%; }
+/* In landscape, keep four full-height rows below the shared header. */
+@media (min-width: 630px) and (max-height: 530px) {
+  .sujian .math-board { display: grid; grid-template-columns: 1.1fr 1fr; }
+  .sujian .math-shortcuts { height: var(--rail); margin: 0 -3px 3px 3px; border-top: 0; border-left: 1px solid var(--border); }
+  .sujian .math-bed { grid-column: 1 / -1; height: calc(var(--height) * 4); }
+}
+.sujian .clipboard-sheet {
+  position: absolute; inset: var(--tools, 0px) 0 0; z-index: 12; display: flex; flex-direction: column;
+  min-height: 0; height: auto; padding: 8px 10px max(8px, env(safe-area-inset-bottom));
+  background: var(--shell); border: 1px solid var(--border); box-shadow: 0 -8px 24px #0002; overflow: hidden;
+}
+.sujian .clipboard-sheet.web-clipboard {
+  inset: auto 0 0; height: min(58dvh, 440px); max-height: calc(100% - 10px); padding-bottom: 10px;
+}
+.clip-header { display: flex; align-items: center; gap: 10px; flex: none; min-height: 36px; color: var(--ink); }
+.clip-header strong { font-size: 15px; font-weight: 600; }
+.clip-header small { margin-left: auto; color: var(--muted); font-size: 11px; }
+.clip-header button { display: grid; place-items: center; min-width: 32px; height: 30px; padding: 0 6px; border-radius: 7px; color: var(--icon); font-size: 12px; }
+.clip-header button:disabled { opacity: .4; }
+.clip-header .clip-back { min-width: 30px; }
+.clip-message { display: flex; flex: 1; min-height: 0; align-items: center; justify-content: center; flex-direction: column; gap: 12px; padding: 16px 20px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.clip-message p { margin: 0; max-width: 370px; }
+.clip-message .clip-primary { padding: 9px 16px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 13px; }
+.clip-hint { flex: none; padding: 4px 2px 7px; color: var(--muted); font-size: 10px; }
+.clip-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.clip-item { display: grid; grid-template-columns: minmax(0,1fr) 32px 32px; align-items: stretch; min-height: 48px; border-bottom: 1px solid var(--border); }
+.clip-item.pinned { background: var(--peach); }
+.clip-item button { display: flex; align-items: center; justify-content: center; min-width: 0; color: var(--icon); }
+.clip-item .clip-paste { justify-content: flex-start; padding: 7px 8px; text-align: left; }
+.clip-paste span { display: -webkit-box; max-height: 2.8em; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.clip-item .clip-pin[aria-pressed=true] { color: var(--accent-ink); }
+.clip-item button:active, .clip-header button:active { background: var(--peach); }
+.clip-actions { display: flex; justify-content: center; gap: 14px; }
+.clip-actions button { padding: 8px 14px; border-radius: 7px; background: var(--paper); font-size: 12px; }
+.clip-actions .clip-danger { color: #b42318; }
+.sujian.ime .clipboard-sheet { --height: 42px; --symbol-row: 0px; }
+.sujian.ime .clipboard-sheet.web-clipboard { inset: var(--tools) 0 0; height: auto; max-height: none; }
+.sujian.ime .clip-header { min-height: 38px; }
+.sujian.ime .clip-item { min-height: 43px; }
 .sujian .emoji-choices { display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); grid-auto-rows: max(40px,var(--height)); overflow-y: auto; overscroll-behavior: contain; }
 .sujian .emoji-choices button { font: 25px/1 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif; touch-action: pan-y; border-radius: 9px; }
 .sujian .emoji-choices button:active { background: var(--modifier); }

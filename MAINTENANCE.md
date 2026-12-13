@@ -9,8 +9,9 @@
 | `src/data/vocabulary.ts`、`src/spatial.ts`、`src/spelling.ts` | 常用语、学科用词、英文混输、触点概率和拼写变体 |
 | `src/useKeyboard.ts`、`src/text.ts`、`src/math.ts` | 编辑状态、选区、模板、候选确认与撤回 |
 | `src/Keyboard.tsx`、`src/Key.tsx`、`src/sujian.css` | 两个平台共用的键面和触控手势 |
+| `src/layouts.ts`、`src/Clipboard.tsx` | `mathShortcuts` 定义常驻符号，剪贴板面板负责展示和网页版临时历史 |
 | `src/SystemKeyboard.tsx`、`src/android.ts` | 输入会话、敏感字段策略和相对编辑操作 |
-| `android/app/src/main/java/io/github/ethanslsj/sujian/` | `KeyboardService` 管理输入会话，`NotebookActivity` 管理听写权限，`VoiceInput` 处理传感器与录音，`OfflineSpeech` 加载模型并识别普通话 |
+| `android/app/src/main/java/io/github/ethanslsj/sujian/` | `KeyboardService` 管理输入会话，`ClipboardHistory` 管理本地剪贴板，`NotebookActivity` 管理听写权限，`VoiceInput` 处理传感器与录音，`OfflineSpeech` 加载模型并识别普通话 |
 | `tests/android/` | 独立的测试编辑器和模拟器点击脚本，正式 APK 不包含此应用 |
 
 前端或资源变动后先执行 `npm run build`，Android 的 `prepareKeyboardAssets` 任务从 `dist/` 取文件并复核词库散列。打包时扩展词库改名为 `extended.pack`，防止 Android 资源工具自动解压 `.gz`。安装包没有远程网页入口。
@@ -39,11 +40,17 @@ npm run build
 
 更换模型时，同步调整 Gradle 文件名和散列、`OfflineSpeech` 的 `VERSION` 与 `REQUIRED`、`SpeechProbe` 的恢复测试路径以及 `public/licenses/android-speech.txt`。在测试模拟器上验证首次解压、录音授权、识别、切换输入框和取消操作。调试包的语音测试步骤见 [VALIDATION.md](VALIDATION.md)。
 
+## 剪贴板与数理模式
+
+系统键盘和 Android 笔记通过 `ClipboardHistory` 共享历史，只有当前可见且允许记录的界面才监听系统变化。关闭、清空和退出敏感输入时保存时间边界，防止下一次打开时重新导入旧内容。到期条目在可用会话内按最早到期时间清理，否则在下一次普通会话清理。系统键盘粘贴时用条目 ID 查回文本，经 `InputConnection` 替换选区。网页版只在内存中处理笔记里的复制、剪切和粘贴事件。
+
+调整数理布局时检查七个分类、窄屏、横屏、长按括号和模板空位。`tests/ui/clipboard-math.spec.ts` 随 `npm run test:ui` 执行。Android 测试步骤见 [VALIDATION.md](VALIDATION.md)，验证时使用专用模拟器和合成文本。
+
 ## Android 签名与更新
 
-正式包使用 `io.github.ethanslsj.sujian`。升级时保留包名和签名，递增 `android/app/build.gradle` 中的 `versionCode`，并同步 `versionName`、`package.json` 和锁文件中的版本号。2.1.0 的 `versionCode` 为 `20100`。
+正式包使用 `io.github.ethanslsj.sujian`。升级时保留包名和签名，递增 `android/app/build.gradle` 中的 `versionCode`，并同步 `versionName`、`package.json` 和锁文件中的版本号。2.2.0 的 `versionCode` 为 `20200`。
 
-2.0.0 和 2.1.0 的签名证书 SHA-256 均为 `d7cd8c525a19dc974ec34b626c529c70aae7ee9ec4093b582fb12cc25b876fe3`。证书指纹用于核对发布者，安装包本身的散列记录在每个版本的 `SHA256SUMS.txt`。
+2.0.0、2.1.0 和 2.2.0 的签名证书 SHA-256 均为 `d7cd8c525a19dc974ec34b626c529c70aae7ee9ec4093b582fb12cc25b876fe3`。证书指纹用于核对发布者，安装包本身的散列记录在每个版本的 `SHA256SUMS.txt`。
 
 维护者本机使用 Windows 当前账户的 DPAPI 保护签名口令。`%LOCALAPPDATA%\SujianKeyboard\signing` 内有 `sujian.p12` 和 `pass.dpapi`，两者均不在仓库内。仅复制 DPAPI 文件不能保证换机后恢复。重装系统或更换账户前，可将密钥另存为使用独立口令保护的 PKCS#12 文件，并将口令与备份分开保管。
 
