@@ -91,7 +91,7 @@ interface EditorProps {
 }
 
 export default function Editor({ input, fieldRef, active, onClipboard }: EditorProps) {
-  const { doc } = input
+  const { doc, pyCursor } = input
   const marker = useRef<HTMLDivElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const composing = useRef(false)
@@ -110,13 +110,15 @@ export default function Editor({ input, fieldRef, active, onClipboard }: EditorP
     last.current = doc
     if (!active) return
     if (document.activeElement !== root) root.focus({ preventScroll: true })
-    const anchor = point(root, doc.start)
-    const focus = doc.start === doc.end ? anchor : point(root, doc.end)
+    const start = doc.start - doc.py.length + pyCursor
+    const end = doc.start === doc.end ? start : doc.end
+    const anchor = point(root, start)
+    const focus = start === end ? anchor : point(root, end)
     const range = new Range()
     range.setStart(anchor.node, anchor.offset)
     range.setEnd(focus.node, focus.offset)
     const old = readRange(root)
-    if (old?.start !== doc.start || old?.end !== doc.end) {
+    if (old?.start !== start || old?.end !== end) {
       const sel = getSelection()
       sel?.removeAllRanges()
       sel?.addRange(range)
@@ -125,7 +127,7 @@ export default function Editor({ input, fieldRef, active, onClipboard }: EditorP
     const position = () => {
       if (!root.isConnected || composing.current || doc.start !== doc.end) return
       const bounds = root.getBoundingClientRect()
-      const endBreak = doc.start === doc.text.length && root.lastElementChild?.tagName === 'BR'
+      const endBreak = start === doc.text.length && root.lastElementChild?.tagName === 'BR'
       const rect = endBreak ? root.lastElementChild!.getBoundingClientRect() : range.getBoundingClientRect()
       const style = getComputedStyle(root)
       const size = parseFloat(style.fontSize)
@@ -136,7 +138,7 @@ export default function Editor({ input, fieldRef, active, onClipboard }: EditorP
       if (rect.height) {
         x = rect.left - bounds.left
         y = rect.top - bounds.top + (rect.height - height) / 2
-      } else if (doc.start) y = bounds.height - lh + (lh - height) / 2
+      } else if (start) y = bounds.height - lh + (lh - height) / 2
       caret.style.height = `${height}px`
       caret.style.transform = `translate(${Math.round(x + 1.5)}px, ${Math.round(y)}px)`
       const pad = Math.min(12, viewport.clientHeight / 5)
@@ -153,7 +155,7 @@ export default function Editor({ input, fieldRef, active, onClipboard }: EditorP
       observer.disconnect()
       document.fonts.removeEventListener('loadingdone', position)
     }
-  }, [doc, fieldRef, active])
+  }, [doc, pyCursor, fieldRef, active])
 
   useEffect(() => {
     const sync = () => {

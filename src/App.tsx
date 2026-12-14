@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { BookOpen, Check, Copy, Eye, EyeOff, Keyboard as KeyboardIcon, LockKeyhole, Moon, Redo2, Settings, ShieldCheck, Sparkles, Sun, Trash2, Undo2 } from 'lucide-react'
 import Editor from './Editor'
 import Keyboard from './Keyboard'
+import Preedit from './Preedit'
 import Panels, { type Panel } from './Panels'
 import { RichMathText } from './MathRenderer'
 import { usePreferences } from './preferences'
@@ -89,11 +90,11 @@ export default function App() {
             </div>
           </section>
           <div className="keyboard-tools" onMouseDown={e => e.preventDefault()}>
-            <div className="flex items-center">
+            <div className="flex items-center flex-1 min-w-0">
               <button aria-label="词库管理" onClick={() => setPanel('dictionary')}><BookOpen size={17} /></button>
-              <span className="keyboard-state">{doc.py ? doc.py : input.incognito ? '无痕 · 不学习' : input.layout === 'math' ? '数理输入' : input.language === 'zh' ? '全拼 / 简拼' : 'English'}</span>
+              {doc.py ? <Preedit input={input} /> : <span className="keyboard-state">{input.incognito ? '无痕 · 不学习' : input.layout === 'math' ? '数理输入' : input.language === 'zh' ? '全拼 / 简拼' : 'English'}</span>}
             </div>
-            <div className="flex items-center">
+            <div className="flex items-center shrink-0">
               <ClipboardButton clips={clips} />
               {input.layout === 'math' && <button className="format-switch" aria-label="切换数学输出格式" onClick={() => { if (settings.latex) input.leaveMath(); setSettings({ ...settings, latex: !settings.latex }) }}>{settings.latex ? 'LaTeX' : '符号'}<span>⇄</span></button>}
               <button aria-label="切换排版预览" onClick={() => setPreview(!preview)}>{preview ? <EyeOff size={17} /> : <Eye size={17} />}</button>

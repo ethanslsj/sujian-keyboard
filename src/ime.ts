@@ -374,6 +374,12 @@ function fuzzyReadings(code: string) {
   return options
 }
 
+export function isKnownEnglishInput(raw: string) {
+  if (raw.includes("'")) return false
+  const code = raw.toLowerCase()
+  return (code.length > 3 && isEnglish(code)) || mixedTerms.has(code) || code === 'abc'
+}
+
 export function candidates(raw: string, before: string, personal: PersonalWord[], correct: boolean, fuzzy = false): Candidate[] {
   const code = raw.replace(/'/g, '')
   const length = code.length
@@ -381,7 +387,7 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
   if (!length || length > 192) return [literal]
   const cuts: number[] = []
   for (let i = 0; i < raw.length; i++) if (raw[i] === "'") cuts.push(i - cuts.length)
-  const knownEnglish = !cuts.length && ((length > 3 && isEnglish(code)) || mixedTerms.has(code) || code === 'abc')
+  const knownEnglish = isKnownEnglishInput(raw)
   const offset = (s: number) => s + cuts.filter((cut) => cut <= s).length
   const allowed = (w: Word, start: number) => {
     if (!cuts.length || w.lengths === undefined) return true
@@ -497,15 +503,19 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
   const predictions = completions.sort((a, b) => b.score - a.score)
   const corrections: Array<Path & { key: string }> = []
   const weakEnglishTail = best && !exact.length && /[\u3400-\u9fff][a-z]{4,}$/.test(best.text) && !mixedTerms.has(best.text.match(/[a-z]+$/)?.[0] || '')
-  if (correct && best && (!exact.length || exact[0].weight < 6) && !cuts.length && !english && length >= 5 && length <= 24) {
-    // A swapped pair can still form legal syllables (zhong + gou). Offer only
-    // frequent whole words, keeping explicit spellings and custom codes intact.
-    for (let i = 1; i < length; i++) {
-      if (code[i - 1] === code[i]) continue
-      const key = code.slice(0, i - 1) + code[i] + code[i - 1] + code.slice(i + 1)
+  const possessiveTail = best?.text.match(/[\u3400-\u9fff]的([a-z]{3,})$/i)?.[1].toLowerCase() || ''
+  const possessiveEnglish = possessiveTail && (mixedTerms.has(possessiveTail) || isEnglish(possessiveTail)) ? possessiveTail : ''
+  const breaksEnglishTail = (key: string) => possessiveEnglish && key.slice(-possessiveEnglish.length).toLowerCase() !== code.slice(-possessiveEnglish.length).toLowerCase()
+  if (correct && (!exact.length || exact[0].weight < 6) && !cuts.length && !english && length >= 5 && length <= 24) {
+    // A single adjacent-key slip can still spell a valid but unrelated phrase.
+    // Search same-length neighboring-key and transposed spellings as alternatives,
+    // while keeping a recognized English noun after a Chinese possessive intact.
+    for (const [key, cost] of variations(code, '')) {
+      if (key.length !== length || cost > 1.05) continue
+      if (breaksEnglishTail(key)) continue
       const word = lookup(key)?.[0]
-      if (!word || word.text.length < 2 || word.weight < 8 || word.text === best.text) continue
-      corrections.push({key, text:word.text, score: rank(word, before) - baseWeight - 3.5})
+      if (!word || word.text.length < 2 || word.text === best?.text) continue
+      corrections.push({key, text:word.text, score: rank(word, before) - baseWeight - cost * 2.7})
     }
     corrections.sort((a, b) => b.score - a.score)
   }
@@ -546,8 +556,10 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
         for (const [variant, cost] of variations(code.slice(i, end), 'hngi')) {
           const match = find(variant)?.[0]
           if (!match || match.weight < 6.1) continue
+          const key = code.slice(0, i) + variant + code.slice(end)
+          if (breaksEnglishTail(key)) continue
           const score = path.score + rank(match, before + path.text) - baseWeight - cost * 2.7 + tail.score
-          corrections.push({ key: code.slice(0, i) + variant + code.slice(end), text: path.text + match.text + tail.text, score })
+          corrections.push({ key, text: path.text + match.text + tail.text, score })
         }
       }
     }

@@ -66,6 +66,15 @@ test('manual shortcuts accept separators and correction keeps full words selecta
   assert.equal(first('chonggou'), '重构')
 })
 
+test('adjacent-key substitution corrects a valid but unintended pinyin phrase', () => {
+  const options = candidates('ciamian', '', [], true)
+  assert.equal(options[0].text, '下面')
+  assert.equal(options[0].kind, 'correction')
+  assert.ok(options.some(item => item.kind === 'literal' && item.text === 'ciamian'))
+  assert.equal(first('xiamian'), '下面')
+  assert.ok(!candidates('ciamian', '', [], false).some(item => item.text === '下面'))
+})
+
 test('scientific readings, polyphones and long terms work with the core alone', () => {
   for (const [raw, text] of [['echjfen','二重积分'],['jihanshu','奇函数'],['wjfen','微积分'],
     ['xxyshe','线性映射'],['tzxliang','特征向量'],['duichenjuzhen','对称矩阵'],['hanglieshi','行列式'],
@@ -153,6 +162,8 @@ test('English and mixed input retain intended spellings', () => {
   assert.equal(first('women'), '我们')
   assert.equal(first('wozaiyongpythonbiancheng'), '我在用Python编程')
   assert.equal(first('nihaohelloworld'), '你好hello world')
+  assert.equal(first('wodemail'), '我的mail')
+  assert.equal(first('nihaomany'), '你好忙')
   assert.equal(suggestEnglish('teh', '', []).fix, 'the')
   assert.equal(suggestEnglish('teh', '', ['teh']).fix, '')
   assert.equal(suggestEnglish('wo', 'hello ', []).options[0], 'world')
@@ -239,12 +250,28 @@ test('corrupt storage falls back without passing objects into the text editor', 
   }
 })
 
-test('touch probabilities help uncertain input but preserve exact pinyin and correction-off', () => {
+test('touch probabilities preserve English, explicit syllables and earlier spelling repairs', () => {
   const evidence = touchEvidence(40, 20, [{ key:'o', x:20,y:20,width:40,height:50 }, { key:'p',x:60,y:20,width:40,height:50 }])
   assert.ok(Math.abs(evidence[0].p - evidence[1].p) < .001)
   assert.equal(decodeTouch('nihap', '', [], true, evidence)[0].text, '你好')
   assert.equal(decodeTouch('nihao', '', [], true, evidence)[0].text, '你好')
   assert.ok(decodeTouch('nihap', '', [], false, evidence).every(c => c.kind !== 'correction'))
+  for (const [word, neighbor] of [['year','e'], ['app','o'], ['web','n'], ['openai','o']]) {
+    const edge = [{ key:word.at(-1), p:.4 }, { key:neighbor, p:.3 }]
+    assert.equal(decodeTouch(word, '', [], true, edge)[0].text, word)
+  }
+  const earlierTypo = decodeTouch('xuexieni', '', [], true, [
+    { key:'i', p:.42 }, { key:'u', p:.37 }, { key:'o', p:.1 },
+  ])
+  assert.equal(earlierTypo[0].text, '谢谢你')
+  assert.ok(earlierTypo.some(c => c.text === '学写怒'))
+  assert.equal(decodeTouch('wodemail', '', [], true, [
+    { key:'l', p:.42 }, { key:'o', p:.37 },
+  ])[0].text, '我的mail')
+  const separated = decodeTouch("ni'haop", '', [], true, [
+    { key:'p', p:.42 }, { key:'o', p:.37 },
+  ])
+  assert.equal(separated[0].text, candidates("ni'haop", '', [], true)[0].text)
 })
 
 test('Android dictionary preserves all readings, frequencies, hint lists and candidate order', () => {

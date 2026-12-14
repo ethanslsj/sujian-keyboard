@@ -13,21 +13,26 @@ const sample = '把想法写下来。\n从一句问候，到一个公式。\ne�
 const keys: Record<string, string> = { Backspace: 'delete', Delete: 'forwardDelete', Enter: 'enter', ' ': 'space', Escape: 'escape' }
 const modKeys = new Set(['shift', 'greekShift', 'letters', 'abc', 'math', 'numbers', 'symbols', 'emoji', 'lang', 'hide', 'xⁿ', 'xₙ'])
 
+// Frame.start stays at the end of the pending text for Android's committed-text diff.
+// Save the independent caret with the frame so undo also restores the editing position.
+type KeyboardFrame = Frame & { pyCursor?: number }
+function cursorIn(d: KeyboardFrame) { return d.pyCursor ?? d.py.length }
+
 export function useKeyboard({ settings, words, setWords }: ReturnType<typeof usePreferences>, session?: Session) {
   const extension = useExtension()
   const [incognito, setIncognito] = useState(false)
-  const savedDocument = useRef<Frame | null>(null)
+  const savedDocument = useRef<KeyboardFrame | null>(null)
   const lastSpace = useRef(0)
   const [touch, setTouch] = useState<TouchEvidence | null>(null)
-  const [doc, setDoc] = useState(() => {
+  const [doc, setDoc] = useState<KeyboardFrame>(() => {
     if (session) return frame('')
     const initial = readLocal('started', false) ? '' : sample
     return frame(settings.keepDraft ? readLocal('draft', initial) : initial)
   })
   const live = useRef(doc)
-  const past = useRef<Frame[]>([])
-  const future = useRef<Frame[]>([])
-  const reversible = useRef<Frame | null>(null)
+  const past = useRef<KeyboardFrame[]>([])
+  const future = useRef<KeyboardFrame[]>([])
+  const reversible = useRef<KeyboardFrame | null>(null)
   const skipFix = useRef('')
   const phrase = useRef({ code: '', text: '' })
   const [language, setLanguage] = useState<Language>(session?.latin ? 'en' : 'zh')
@@ -82,9 +87,10 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     return suggestEnglish(englishWord, before.slice(0, -englishWord.length), personal)
   }, [englishWord, settings.correct, before, words])
 
-  function apply(next: Frame, mode: 'record' | 'merge' | 'restore' = 'record') {
+  function apply(next: KeyboardFrame, mode: 'record' | 'merge' | 'restore' = 'record') {
     const start = Math.max(0, Math.min(next.text.length, next.start))
-    next = { ...next, start, end: Math.max(start, Math.min(next.text.length, next.end)) }
+    const pyCursor = Math.max(0, Math.min(next.py.length, cursorIn(next)))
+    next = { ...next, start, end: Math.max(start, Math.min(next.text.length, next.end)), pyCursor }
     const prev = live.current
     if (session) {
       const edit = changeBetween(prev, next)
@@ -122,15 +128,33 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     if (previous.py) { setLanguage('zh'); setLayout('letters') }
   }
 
+  function setPyCursor(offset: number) {
+    const d = live.current
+    if (!d.py) return
+    const pyCursor = Math.max(0, Math.min(offset, d.py.length))
+    if (pyCursor === cursorIn(d)) return
+    live.current = { ...d, pyCursor }
+    setDoc(live.current)
+    setExpanded(false)
+  }
+
   function select(start: number, end: number) {
     const d = live.current
+    const from = d.start - d.py.length
+    if (d.py && start === end && start >= from && start <= d.start) {
+      setPyCursor(start - from)
+      return
+    }
     if (d.start === start && d.end === end) return
     apply(frame(d.text, start, end), 'merge')
   }
 
   function move(delta: number) {
     const { text, start, end } = live.current
-    if (session && live.current.py) return
+    if (live.current.py) {
+      setPyCursor(cursorIn(live.current) + delta)
+      return
+    }
     if (session && (session.secret || (start === end && (start + delta < 0 || end + delta > text.length)))) {
       send('move', session.id, { by: delta })
       live.current = frame('')
@@ -143,6 +167,36 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   }
 
   function insert(text: string) { apply(splice(live.current, text)) }
+
+  function editPreedit(from: number, to: number, value: string) {
+    const d = live.current
+    const py = d.py.slice(0, from) + value + d.py.slice(to)
+    if (!py && d.py) { cancelPreedit(); return }
+    const next = splice(d, py, d.start - d.py.length)
+    const atEnd = cursorIn(d) === d.py.length
+    // Keep ordinary typing in one undo step. Corrections in the middle can be undone separately.
+    const record = !d.py || (!atEnd && !!py)
+    const previous = past.current.at(-1)
+    if (!py && previous?.text === next.text && previous.start === next.start && previous.end === next.end) past.current.pop()
+    apply({ ...next, py, pyCursor: from + value.length }, record ? 'record' : 'merge')
+  }
+
+  function cancelPreedit() {
+    if (!live.current.py) return
+    let index = past.current.length - 1
+    while (index >= 0 && past.current[index].py) index--
+    if (index < 0) {
+      const d = live.current
+      const start = d.start - d.py.length
+      apply(frame(d.text.slice(0, start) + d.text.slice(d.end), start), 'merge')
+      return
+    }
+    const current = live.current
+    const previous = past.current[index]
+    past.current.splice(index)
+    future.current.push(current)
+    apply(previous, 'restore')
+  }
 
   function resetExternal() {
     live.current = frame('')
@@ -220,11 +274,11 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       skipFix.current = original.text
       return
     }
-    if (d.py && !forward) {
-      const remaining = word ? '' : d.py.slice(0, -1)
-      const next = splice(d, remaining, d.start - d.py.length)
-      if (!remaining && past.current[past.current.length - 1]?.text === next.text) past.current.pop()
-      apply({ ...next, py: remaining }, 'merge')
+    if (d.py) {
+      const at = cursorIn(d)
+      if (word) editPreedit(0, d.py.length, '')
+      else if (forward && at < d.py.length) editPreedit(at, at + 1, '')
+      else if (!forward && at > 0) editPreedit(at - 1, at, '')
       return
     }
     if (session && !forward && d.start === 0 && d.end === 0) send('delete', session.id, { word })
@@ -292,15 +346,17 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       }
       return
     }
-    setTouch(evidence || null)
+    if (key === 'left' || key === 'right') { move(key === 'left' ? -1 : 1); return }
+    const at = cursorIn(d)
+    // The touch decoder only scores alternatives for the final letter.
+    setTouch(at === d.py.length && evidence ? evidence : null)
     if (key === 'nextSlot') { apply(nextSlot(d), 'merge'); return }
     if (key === 'caps') { setShift('lock'); return }
     if (modKeys.has(key)) { modifier(key); return }
     if (key === 'delete' || key === 'deleteWord' || key === 'forwardDelete') { erase(key === 'deleteWord', key === 'forwardDelete'); return }
-    if (key === 'left' || key === 'right') { move(key === 'left' ? -1 : 1); return }
     if (key === 'escape') {
       if (expanded) setExpanded(false)
-      else if (d.py) erase(true)
+      else if (d.py) cancelPreedit()
       else if (english.options.length) setHideSuggestions(true)
       else if (script) setScript(null)
       else if (layout !== 'letters') modifier('abc')
@@ -338,8 +394,14 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       else insert('\n')
       return
     }
+    if (d.py && key === '\\') {
+      if (choices[0]) choose(choices[0])
+      else apply({ ...live.current, py: '' }, 'merge')
+      editPreedit(0, 0, '\\')
+      return
+    }
     if (!incognito && (key === '\\' || (d.py.startsWith('\\') && /^[a-zA-Z]$/.test(key)))) {
-      apply({ ...splice(d, key), py: d.py + key }, d.py ? 'merge' : 'record')
+      editPreedit(at, at, key)
       return
     }
     const chinese = !incognito && language === 'zh' && layout === 'letters'
@@ -348,15 +410,26 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       key = key.toUpperCase()
       if (shift === 'once') setShift('off')
     }
-    if (chinese && (/^[a-z]$/.test(key) || (key === "'" && d.py && !d.py.endsWith("'")))) {
-      apply({ ...splice(d, key), py: d.py + key }, d.py ? 'merge' : 'record')
+    if (chinese && (/^[a-z]$/.test(key) || (key === "'" && d.py))) {
+      if (key === "'" && (!at || d.py[at - 1] === "'" || d.py[at] === "'")) return
+      editPreedit(at, at, key)
       return
     }
     if (d.py && /^(?:[a-z]|sin|cos|tan|ln|log|lim)$/.test(d.py) && /^(?:x²|x³|[+*/^=−×÷(])$/.test(key)) {
       apply(typeSymbol(d, key))
       return
     }
-    if (d.py && choices[0] && !/^[A-Z]$/.test(key)) { choose(choices[0], key); return }
+    if (d.py && choices[0] && !/^[A-Z]$/.test(key)) {
+      const suffix = hardware && chinese && zhPunctuation[key] && !/[0-9]$/.test(before + choices[0].text)
+        ? zhPunctuation[key] : key
+      if (/^[()[\]{}⟨⟩（）【】《》“”「」‘’]$/.test(suffix) && choices[0].used >= d.py.length) {
+        choose(choices[0])
+        apply(typeSymbol(live.current, suffix))
+        return
+      }
+      choose(choices[0], suffix)
+      return
+    }
     const value = !d.py && (layout === 'math' || shortcut) && key !== '$' ? mathValue(key, settings.latex) : undefined
     if (!incognito && value) {
       let base = d
@@ -388,6 +461,12 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     }
     if (key === 'Tab' && doc.text.includes('□')) { e.preventDefault(); apply(nextSlot(live.current, e.shiftKey), 'merge'); return }
     if (e.altKey || key === 'Tab') return
+    if (live.current.py && !e.shiftKey && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) {
+      e.preventDefault()
+      if (key === 'Home' || key === 'End') setPyCursor(key === 'Home' ? 0 : live.current.py.length)
+      else move(key === 'ArrowLeft' ? -1 : 1)
+      return
+    }
     if (key === 'ArrowDown' && doc.py) { setExpanded(true); e.preventDefault(); return }
     if (key === 'ArrowUp' && expanded) { setExpanded(false); e.preventDefault(); return }
     const id = keys[key] || (key.length === 1 ? key : '')
@@ -406,6 +485,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
 
   return {
     doc, layout, language, shift, hidden, english, choices, greekCaps, script, physical,
+    pyCursor: cursorIn(doc), setPyCursor, settings,
     expanded, setExpanded, setHideSuggestions, mathTab, setMathTab, press, choose, chooseEnglish,
     apply, select, move, insert, insertMath, leaveMath, replace, resetExternal, history, keyDown, keyUp, predictions, incognito, toggleIncognito,
     session, canUndo: past.current.length > 0, canRedo: future.current.length > 0,

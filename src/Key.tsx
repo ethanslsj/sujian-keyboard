@@ -34,7 +34,7 @@ interface KeyProps {
   id: string
   label?: string
   unit?: number
-  kind?: 'modifier' | 'return' | 'plain'
+  kind?: 'modifier' | 'return' | 'plain' | 'preedit-arrow'
   children?: ReactNode
   hint?: string
   input: KeyboardController
@@ -51,7 +51,7 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
   const [alternate, setAlternate] = useState(-1)
   const [menuX, setMenuX] = useState(0)
   const timer = useRef<number | undefined>(undefined)
-  const gesture = useRef({ x: 0, y: 0, pointer: -1, handled: false, count: 0, index: -1, optionWidth: 42, origin: 0 })
+  const gesture = useRef({ x: 0, y: 0, pointer: -1, handled: false, preedit: false, count: 0, index: -1, optionWidth: 42, origin: 0 })
   const controller = useRef(input)
   const lastPointerUp = useRef(-Infinity)
   controller.current = input
@@ -67,8 +67,9 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
   function repeatKey() {
     const g = gesture.current
     g.handled = true
+    if (g.preedit && !controller.current.doc.py) return
     g.count++
-    const byWord = id === 'delete' && g.count > 9
+    const byWord = id === 'delete' && g.count > 9 && !g.preedit
     controller.current.press(byWord ? 'deleteWord' : id)
     timer.current = window.setTimeout(repeatKey, byWord ? 145 : 78)
   }
@@ -80,7 +81,7 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
     button.setPointerCapture(e.pointerId)
     setPressed(true)
     const g = gesture.current
-    Object.assign(g, { x: e.clientX, y: e.clientY, pointer: e.pointerId, handled: false, count: 0, index: -1 })
+    Object.assign(g, { x: e.clientX, y: e.clientY, pointer: e.pointerId, handled: false, preedit: !!input.doc.py, count: 0, index: -1 })
     feedback(settings, !!kind)
     if (id === 'delete' || id === 'left' || id === 'right') timer.current = window.setTimeout(repeatKey, 355)
     else if (id === 'shift') {
@@ -108,12 +109,13 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
     if (g.pointer !== e.pointerId) return
     const dx = e.clientX - g.x
     if (id === 'space') {
-      const movement = Math.trunc(dx / (window.innerWidth < 600 ? 9 : 14))
+      const step = window.innerWidth < 600 ? 9 : 14
+      const movement = Math.trunc(dx / step)
       if (movement) {
         g.handled = true
         // Keep the DOM selection in sync before a following hardware key can read it.
         flushSync(() => controller.current.move(movement))
-        g.x = e.clientX
+        g.x += movement * step
       }
     } else if (id === 'delete' && dx < -32 && !g.handled) {
       g.handled = true
@@ -128,6 +130,8 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
   function up(e: PointerEvent<HTMLButtonElement>) {
     const g = gesture.current
     if (g.pointer !== e.pointerId) return
+    // A quick swipe can end before the browser delivers its final pointermove.
+    if (id === 'space') drag(e)
     lastPointerUp.current = performance.now()
     const slide = hint && Math.abs(g.y - e.clientY) > 22
     const key = options[g.index] || (slide ? hint! : id)
@@ -145,8 +149,8 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
   return (
     <button
       type="button" aria-label={label || id} data-key={id} aria-pressed={selected}
-      className={clsx('key', className, kind, { held: active, selected, raised: alternate > -1 || preview })}
-      style={{ flexGrow: unit }}
+      className={clsx(kind !== 'preedit-arrow' && 'key', className, kind, { held: active, selected, raised: alternate > -1 || preview })}
+      style={kind === 'preedit-arrow' ? undefined : { flexGrow: unit }}
       onPointerDown={down} onPointerMove={drag} onPointerUp={up}
       onPointerCancel={stop} onLostPointerCapture={(e) => { if (gesture.current.pointer === e.pointerId) stop() }}
       onContextMenu={(e) => e.preventDefault()}

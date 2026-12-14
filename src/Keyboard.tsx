@@ -211,7 +211,7 @@ export default function Keyboard({ input, settings }: BoardProps) {
               {action(letters ? 'numbers' : 'abc', letters ? '数字键盘' : '返回字母键盘', letters ? '123' : 'ABC', 1.25)}
               {action(layout === 'symbols' ? 'numbers' : 'symbols', layout === 'symbols' ? '数字' : '符号键盘', layout === 'symbols' ? '123' : '符号', 1)}
               {symbol(cn && !numeric ? '，' : ',')}
-              <Key {...common} id="space" label="空格" unit={3.15} className="space-key">{doc.py ? '选词' : cn ? '空格' : 'space'}</Key>
+              <Key {...common} id="space" label="空格" unit={3.15} className="space-key">{doc.py ? <><ChevronLeft aria-hidden />选词<ChevronRight aria-hidden /></> : cn ? '空格' : 'space'}</Key>
               {symbol(cn && !numeric ? '。' : '.')}
               {input.session?.secret ? symbol('@', 1.15) : action('lang', '中英文切换', <span className="language"><b className={cn ? 'on' : ''}>中</b><i>/</i><b className={cn ? '' : 'on'}>英</b></span>, 1.15)}
               {action('enter', actionLabel, enterFace, 1.45, undefined, 'return')}
