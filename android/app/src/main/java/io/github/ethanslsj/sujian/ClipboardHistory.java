@@ -18,7 +18,7 @@ import java.util.UUID;
 
 /** Both local pages share private storage. Only a visible, eligible page listens. */
 final class ClipboardHistory {
-    private static final int LIMIT = 20, PIN_LIMIT = 5, MAX_LENGTH = 4096;
+    private static final int LIMIT = 50, PIN_LIMIT = 5, MAX_LENGTH = 4096;
     private static final long DAY = 24L * 60 * 60 * 1000;
     private final SharedPreferences store;
     private final ClipboardManager manager;

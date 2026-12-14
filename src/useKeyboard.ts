@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { predictNext, type Candidate } from './ime'
 import { decodeTouch, type TouchEvidence } from './spatial'
-import { commandChoices, mathValue, nextSlot, templateFrame } from './math'
+import { commandChoices, exitFormula, mathValue, nextSlot, templateFrame, trimEmptyFormula } from './math'
 import { useExtension } from './extension'
 import { zhPunctuation, type Language, type Layout, type MathTab, type Shift } from './layouts'
 import { readLocal, remember, writeLocal, type usePreferences } from './preferences'
@@ -72,7 +72,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   }, [doc.text, settings.keepDraft, incognito, session])
 
   const before = doc.text.slice(0, doc.start - doc.py.length)
-  const englishWord = !incognito && !session?.privateField && !session?.latin && language === 'en' && layout === 'letters' && !doc.py && doc.start === doc.end && !hideSuggestions
+  const englishWord = !incognito && !session?.privateField && !session?.latin && !session?.noSuggestions && language === 'en' && layout === 'letters' && !doc.py && doc.start === doc.end && !hideSuggestions
     ? before.slice(-32).match(/(?:^|[\s(，、。“‘\u3400-\u9fff])([A-Za-z][a-z]{1,25})$/)?.[1] || '' : ''
   const choices = useMemo(() => !incognito && doc.py ? doc.py.startsWith('\\') ? commandChoices(doc.py) : decodeTouch(doc.py, before, words, settings.correct, touch, settings.fuzzy) : [], [doc.py, before, words, settings.correct, settings.fuzzy, extension.revision, incognito, touch])
   const predictions = !incognito && !session?.privateField && !doc.py && !hideSuggestions && language === 'zh' && layout === 'letters' ? predictNext(before) : []
@@ -165,6 +165,11 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
 
   function insertMath(value: string, latex = settings.latex) { apply(templateFrame(live.current, value, latex)) }
 
+  function leaveMath() {
+    const next = exitFormula(live.current)
+    if (next !== live.current) apply(next, 'merge')
+  }
+
   function replace(text: string) {
     const d = live.current
     if (d.start !== d.end) insert(text)
@@ -223,7 +228,10 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       return
     }
     if (session && !forward && d.start === 0 && d.end === 0) send('delete', session.id, { word })
-    else apply(deleteAt(d, word, forward))
+    else {
+      const next = deleteAt(d, word, forward)
+      apply(settings.latex && layout === 'math' ? trimEmptyFormula(next) : next)
+    }
   }
 
   function modifier(key: string) {
@@ -246,9 +254,11 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     }
     if (doc.py) {
       const variable = key === 'math' && /^(?:[a-z]|sin|cos|tan|ln|log|lim)$/.test(doc.py)
-      if (key !== 'lang' && !variable && choices[0]) choose(choices[0])
+      if (variable && settings.latex) apply(templateFrame(splice(doc, '', doc.start - doc.py.length), doc.py.length === 1 ? doc.py : '\\' + doc.py, true))
+      else if (key !== 'lang' && !variable && choices[0]) choose(choices[0])
       else apply({ ...live.current, py: '' })
     }
+    if (layout === 'math' && key !== 'math') leaveMath()
     setShift('off')
     setScript(null)
     setExpanded(false)
@@ -257,8 +267,9 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     setLayout(key === 'numbers' || key === 'symbols' || key === 'math' || key === 'emoji' ? key : 'letters')
   }
 
-  function press(key: string, hardware = false, evidence?: TouchEvidence) {
+  function press(key: string, hardware = false, evidence?: TouchEvidence, shortcut = false) {
     const d = live.current
+    if (key === 'enter' && !d.py && layout === 'math') leaveMath()
     if (session && key === 'enter' && !d.py) {
       if (session.action === '换行' && !session.secret) insert('\n')
       else send('action', session.id)
@@ -292,7 +303,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       else if (d.py) erase(true)
       else if (english.options.length) setHideSuggestions(true)
       else if (script) setScript(null)
-      else if (layout !== 'letters') setLayout('letters')
+      else if (layout !== 'letters') modifier('abc')
       else setHidden(!hidden)
       return
     }
@@ -308,7 +319,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     }
     if (key === 'space') {
       const now = performance.now()
-      const double = settings.doubleSpace && now - lastSpace.current < 360 && /\S $/.test(before) && !doc.py && layout === 'letters'
+      const double = !session?.latin && !session?.noSuggestions && settings.doubleSpace && now - lastSpace.current < 360 && /\S $/.test(before) && !doc.py && layout === 'letters'
       lastSpace.current = now
       if (double) { apply(splice(d, language === 'zh' ? '。' : '. ', d.start - 1)); lastSpace.current = 0; return }
       if (d.py && choices[0]) {
@@ -346,8 +357,14 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       return
     }
     if (d.py && choices[0] && !/^[A-Z]$/.test(key)) { choose(choices[0], key); return }
-    const value = mathValue(key, settings.latex)
-    if (!incognito && value && !d.py) insertMath(value)
+    const value = !d.py && (layout === 'math' || shortcut) && key !== '$' ? mathValue(key, settings.latex) : undefined
+    if (!incognito && value) {
+      let base = d
+      if (settings.latex && /^\^/.test(value) && d.start === d.end && /(?:^|[\s，。：])[A-Za-z]$/.test(d.text.slice(0, d.start))) base = frame(d.text, d.start - 1, d.end)
+      const result = templateFrame(base, value, settings.latex)
+      if (shortcut && layout !== 'math' && settings.latex && result.start !== result.end) setLayout('math')
+      apply(shortcut && layout !== 'math' && settings.latex && result.start === result.end ? exitFormula(result) : result)
+    }
     else apply(typeSymbol(d, key))
   }
 
@@ -390,7 +407,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   return {
     doc, layout, language, shift, hidden, english, choices, greekCaps, script, physical,
     expanded, setExpanded, setHideSuggestions, mathTab, setMathTab, press, choose, chooseEnglish,
-    apply, select, move, insert, insertMath, replace, resetExternal, history, keyDown, keyUp, predictions, incognito, toggleIncognito,
+    apply, select, move, insert, insertMath, leaveMath, replace, resetExternal, history, keyDown, keyUp, predictions, incognito, toggleIncognito,
     session, canUndo: past.current.length > 0, canRedo: future.current.length > 0,
   }
 }

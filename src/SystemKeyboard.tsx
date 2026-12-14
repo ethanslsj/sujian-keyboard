@@ -6,6 +6,8 @@ import { loadExtension, useExtension } from './extension'
 import { useKeyboard } from './useKeyboard'
 import Keyboard from './Keyboard'
 import { ClipboardButton, ClipboardSheet, useClipboard } from './Clipboard'
+import { useMemo } from 'react'
+import { scienceTerms } from './ime'
 
 function Board({ session }: { session: Session }) {
   const preferences = usePreferences()
@@ -20,18 +22,32 @@ function Board({ session }: { session: Session }) {
   const state = session.secret ? '密码 · 不学习' : privateMode ? '本次不学习' : layout === 'emoji' ? '表情' : layout === 'math' ? '数理' : layout === 'numbers' ? '数字' : layout === 'symbols' ? '符号' : language === 'zh' ? '拼音' : 'English'
   const loaded = extension.phase === 'ready'
   const [voice, setVoice] = useState<VoiceState | null>(null)
-  const voiceAllowed = session.voiceEligible && !privateMode && !clips.open && !doc.py && layout === 'letters' && language === 'zh'
+  const [voiceChoice, setVoiceChoice] = useState('')
+  const voiceAllowed = session.voiceEligible && !privateMode && !clips.open && !doc.py && layout === 'letters' && (language === 'zh' || settings.systemSpeech)
+  const speechBias = useMemo(() => {
+    if (!settings.systemSpeech || language !== 'zh') return []
+    const context = doc.text.slice(Math.max(0, doc.start - 32), doc.start)
+    const subject = session.context || (/物理|力学|电磁|热学|量子|波动|能量|速度|电路/.test(context) ? '物理'
+      : /代数|矩阵|线性|向量|空间|映射|特征/.test(context) ? '高等代数'
+      : /数学|微积分|导数|积分|级数|极限/.test(context) ? '微积分' : '')
+    if (!subject) return []
+    return [...new Set(scienceTerms.filter(term => term.subject === subject).slice(0, 48).map(term => term.text))]
+  }, [doc.text, doc.start, language, settings.systemSpeech, session.context])
   useLayoutEffect(() => {
     window.sujianVoice = state => {
-      if (state.id === session.id) setVoice(voiceAllowed && state.phase !== 'idle' ? state : null)
+      if (state.id === session.id) {
+        setVoice(voiceAllowed && state.phase !== 'idle' ? state : null)
+        if (state.phase !== 'review') setVoiceChoice('')
+        else setVoiceChoice(state.candidates?.[0] || state.text)
+      }
     }
-    send('voiceConfig', session.id, { enabled: voiceAllowed })
+    send('voiceConfig', session.id, { enabled: voiceAllowed, system: settings.systemSpeech, language: language === 'en' ? 'en-US' : 'zh-CN', bias: speechBias })
     if (!voiceAllowed) setVoice(null)
     return () => { delete window.sujianVoice }
-  }, [session, voiceAllowed])
+  }, [session, voiceAllowed, settings.systemSpeech, language, speechBias])
   if (voice && voiceAllowed) {
-    const title = {idle: '', preparing: '正在加载离线语音包…', listening: '正在听', finishing: '正在识别…', review: '确认听写', error: '听写未完成', permission: '开启离线听写'}[voice.phase]
-    const cancel = () => { setVoice(null); send('voiceCancel', session.id) }
+    const title = {idle: '', preparing: voice.engine === 'offline' ? '正在加载离线语音包…' : '正在准备系统语音…', listening: '正在听', finishing: '正在识别…', review: '确认听写', error: '听写未完成', permission: '开启语音听写'}[voice.phase]
+    const cancel = () => { setVoice(null); setVoiceChoice(''); send('voiceCancel', session.id) }
     return <div className={`app sujian ime${settings.dark ? ' dark' : ''}`}>
       <div className="keyboard-tools">
         <button className="format-switch" onClick={cancel}>取消</button>
@@ -39,12 +55,13 @@ function Board({ session }: { session: Session }) {
         <button aria-label="隐藏键盘" onClick={() => send('hide', session.id)}><ChevronDown size={19}/></button>
       </div>
       <section className="voice-sheet">
-        <div className="voice-text" role="status">{voice.text || (voice.phase === 'listening' ? '请说普通话，停顿后会自动结束' : '语音只在本机处理')}</div>
+        <div className="voice-text" role="status">{voice.text || (voice.phase === 'listening' ? `请说${language === 'zh' ? '普通话' : '英语'}，停顿后会自动结束` : voice.engine === 'system' ? '系统语音服务可能通过网络处理声音' : '语音只在本机处理')}</div>
+        {voice.phase === 'review' && (voice.candidates?.length || 0) > 1 && <div className="voice-candidates" aria-label="听写候选">{voice.candidates!.map(candidate => <button key={candidate} aria-pressed={voiceChoice === candidate} onClick={() => setVoiceChoice(candidate)}>{candidate}</button>)}</div>}
         <div className="voice-actions">
           {voice.phase === 'permission' && <button onClick={() => send('settings', session.id, { microphone: true })}>申请麦克风权限</button>}
           {voice.phase === 'listening' && <button onClick={() => send('voiceStop', session.id)}>结束听写</button>}
           {(voice.phase === 'review' || voice.phase === 'error') && <button onClick={() => send('voiceStart', session.id)}>重新听写</button>}
-          {voice.phase === 'review' && <button onClick={() => { cancel(); input.insert(voice.text) }}>确认输入</button>}
+          {voice.phase === 'review' && <button onClick={() => { const result = voiceChoice || voice.text; cancel(); input.insert(result) }}>确认输入</button>}
         </div>
       </section>
     </div>
@@ -54,7 +71,7 @@ function Board({ session }: { session: Session }) {
       <button aria-label="切换输入法" onClick={() => send('picker', session.id)}><Globe size={17}/></button>
       {session.secret && <LockKeyhole size={14}/>}
       <span className={`keyboard-state${doc.py ? ' typing' : ''}`}>{doc.py || state}{!doc.py && !privateMode && loaded && language === 'zh' && layout === 'letters' ? '  ·  扩展' : ''}</span>
-      {voiceAllowed && <button aria-label="离线听写" onClick={() => send('voiceStart', session.id)}><Mic size={17}/></button>}
+      {voiceAllowed && <button aria-label="语音听写" onClick={() => send('voiceStart', session.id)}><Mic size={17}/></button>}
       {doc.text.includes('□') && <button className="format-switch" onClick={() => input.press('nextSlot')}>下一格</button>}
       {layout === 'math' && <button className="format-switch" aria-label="切换数学输出格式" onClick={() => preferences.setSettings(old => ({ ...old, latex: !old.latex }))}>{settings.latex ? 'LaTeX' : '符号'} ⇄</button>}
       <ClipboardButton clips={clips} />

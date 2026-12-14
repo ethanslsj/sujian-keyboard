@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 
-// Exercise the production IME page with a fake native transport. The real
-// recognizer and system permission flow are tested separately on Android.
+// Exercise the production IME page with a fake native transport. Android
+// service behavior is verified separately with the test RecognitionService.
 const session = { id:7, secret:false, numeric:false, numberKeys:'', privateField:false, latin:false, action:'搜索', voiceEligible:true, clipboardEligible:true }
 async function switchEditor(page: Page, info: typeof session, enabled: boolean) {
   await page.evaluate(data => window.sujianSession?.(data), info)
@@ -11,8 +11,8 @@ async function switchEditor(page: Page, info: typeof session, enabled: boolean) 
     (msg: any) => msg.type === 'voiceConfig' && msg.id === id && msg.enabled === enabled
   ), { id: info.id, enabled })
 }
-async function show(page: Page, phase: string, text = '', id = session.id) {
-  await page.evaluate(msg => window.sujianVoice?.(msg), {phase, text, id})
+async function show(page: Page, phase: string, text = '', id = session.id, candidates?: string[]) {
+  await page.evaluate(msg => window.sujianVoice?.(msg), {phase, text, id, candidates})
 }
 const edits = (page: Page) => page.evaluate(() => (window as any).sent.filter((item: any) => ['text','edit'].includes(item.type)))
 test.beforeEach(async ({ page }) => {
@@ -26,11 +26,11 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/#ime')
   await page.waitForFunction(() => typeof window.sujianSession === 'function')
   await switchEditor(page, session, true)
-  await expect(page.getByRole('button',{name:'离线听写'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'语音听写'})).toBeVisible()
 })
 
 test('voice preview never commits before confirmation or after switching editors', async ({ page }) => {
-  const mic = page.getByRole('button',{name:'离线听写'})
+  const mic = page.getByRole('button',{name:'语音听写'})
   await mic.click()
   await show(page, 'permission')
   await page.getByText('申请麦克风权限').click()
@@ -58,8 +58,16 @@ test('voice preview never commits before confirmation or after switching editors
   expect(await edits(page)).toEqual([expect.objectContaining({id:8,type:'edit',text:'今天天气很好'})])
 })
 
-test('voice stays off during preedit, private mode, English and restricted fields', async ({ page }) => {
-  const mic = page.getByRole('button',{name:'离线听写'})
+test('voice alternatives can be selected before text is committed', async ({ page }) => {
+  await page.getByRole('button',{name:'语音听写'}).click()
+  await show(page, 'review', '线性空见', session.id, ['线性空见', '线性空间'])
+  await page.getByRole('button',{name:'线性空间'}).click()
+  await page.getByText('确认输入').click()
+  expect(await edits(page)).toContainEqual(expect.objectContaining({type:'edit', text:'线性空间'}))
+})
+
+test('voice stays off in private fields and supports English with system recognition enabled', async ({ page }) => {
+  const mic = page.getByRole('button',{name:'语音听写'})
   await page.locator('[data-key="x"]').click()
   await expect(mic).toHaveCount(0)
   await show(page, 'review', '忽略')
@@ -72,18 +80,29 @@ test('voice stays off during preedit, private mode, English and restricted field
   await expect(mic).toBeVisible()
   await page.locator('[data-key="lang"]').click()
   await expect(mic).toHaveCount(0)
+  await page.evaluate(() => {
+    const settings = JSON.parse(localStorage.getItem('sujian:settings') || '{}')
+    localStorage.setItem('sujian:settings', JSON.stringify({ ...settings, systemSpeech:true }))
+    window.dispatchEvent(new StorageEvent('storage', { key:'sujian:settings' }))
+  })
+  await expect(mic).toBeVisible()
+  await mic.click()
+  await show(page, 'review', 'hello world')
+  await expect(page.getByRole('status')).toHaveText('hello world')
+  await page.getByText('确认输入').click()
+  expect(await edits(page)).toContainEqual(expect.objectContaining({type:'edit', text:'hello world'}))
   for (const info of [{id:8,secret:true,privateField:true,latin:true},{id:9,numeric:true,latin:true},{id:10,privateField:true}]) {
     await switchEditor(page, {...session,...info,voiceEligible:false}, false)
     await show(page,'review','无效结果',info.id)
     await expect(page.getByText('确认输入')).toHaveCount(0)
     await expect(mic).toHaveCount(0)
   }
-  expect(await edits(page)).toEqual([])
+  expect(await edits(page)).toHaveLength(1)
 })
 
 test('clipboard blocks automatic listening and stale clips cannot cross editor sessions', async ({ page }) => {
   const toggle = page.getByRole('button', {name:'剪贴板历史', exact:true})
-  const mic = page.getByRole('button', {name:'离线听写'})
+  const mic = page.getByRole('button', {name:'语音听写'})
   const history = { enabled:true, notice:'', items:[{key:'a', text:'上个输入框', pinned:false}] }
   await toggle.click()
   await expect(mic).toHaveCount(0)
@@ -101,4 +120,15 @@ test('clipboard blocks automatic listening and stale clips cannot cross editor s
   await page.getByRole('button', {name:'返回键盘'}).click()
   await expect(mic).toBeVisible()
   expect(await edits(page)).toEqual([])
+})
+
+test('browser fields with no suggestions retain keyboard tools and private fields do not', async ({ page }) => {
+  const limited = {...session, id:21, noSuggestions:true}
+  await switchEditor(page, limited, true)
+  await expect(page.getByRole('button',{name:'语音听写'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'剪贴板历史', exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'本次不学习'})).toBeVisible()
+  await switchEditor(page, {...limited, id:22, privateField:true, voiceEligible:false, clipboardEligible:false}, false)
+  await expect(page.getByRole('button',{name:'语音听写'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'剪贴板历史', exact:true})).toHaveCount(0)
 })

@@ -23,7 +23,7 @@ import java.util.ArrayDeque;
 public final class KeyboardService extends InputMethodService {
     private WebView web;
     private TextView loading;
-    private boolean ready, visible, secret, numeric, privateField, latin, voiceEligible;
+    private boolean ready, visible, secret, numeric, privateField, latin, noSuggestions, voiceEligible;
     private int generation, action, anchor, focus;
     private String numberKeys;
     private final ArrayDeque<Long> pendingPositions = new ArrayDeque<>();
@@ -98,8 +98,10 @@ public final class KeyboardService extends InputMethodService {
         secret = (text && (variant == InputType.TYPE_TEXT_VARIATION_PASSWORD || variant == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD || variant == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD))
             || (category == InputType.TYPE_CLASS_NUMBER && variant == InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         latin = secret || numeric || (text && (variant == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variant == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS || variant == InputType.TYPE_TEXT_VARIATION_URI));
-        privateField = secret || (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 || (text && (info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0);
-        voiceEligible = text && !privateField && !latin;
+        // Web editors often disable spell checking without requesting a private session.
+        noSuggestions = text && (info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0;
+        privateField = secret || (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0;
+        voiceEligible = text && !privateField;
         clipboardEligible = text && !privateField;
         if (!clipboardEligible) clips.configure(false, false);
         action = (info.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0 ? EditorInfo.IME_ACTION_NONE : info.imeOptions & EditorInfo.IME_MASK_ACTION;
@@ -138,10 +140,11 @@ public final class KeyboardService extends InputMethodService {
         super.onWindowHidden();
     }
 
-    private void showVoice(String phase, String text) {
+    private void showVoice(String phase, String text, String engine, java.util.ArrayList<String> candidates) {
         if (!visible || !ready || web == null || !voiceEligible) return;
         try {
-            JSONObject data = new JSONObject().put("id", generation).put("phase", phase).put("text", text);
+            JSONObject data = new JSONObject().put("id", generation).put("phase", phase).put("text", text).put("engine", engine);
+            if (candidates != null && !candidates.isEmpty()) data.put("candidates", new org.json.JSONArray(candidates));
             web.evaluateJavascript("window.sujianVoice?.(" + data + ")", null);
         } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
     }
@@ -161,11 +164,26 @@ public final class KeyboardService extends InputMethodService {
     private void sendSession() {
         if (!ready || !visible || web == null) return;
         try {
+            String context = contextSubject();
             JSONObject data = new JSONObject().put("id", generation).put("secret", secret).put("privateField", privateField)
                 .put("numeric", numeric).put("numberKeys", numberKeys).put("latin", latin).put("action", actionLabel()).put("voiceEligible", voiceEligible)
-                .put("clipboardEligible", clipboardEligible);
+                .put("noSuggestions", noSuggestions).put("clipboardEligible", clipboardEligible);
+            if (!context.isEmpty()) data.put("context", context);
             web.evaluateJavascript("window.sujianSession(" + data + ")", null);
         } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
+    }
+
+    private String contextSubject() {
+        if (secret || privateField || numeric || !voiceEligible) return "";
+        InputConnection connection = getCurrentInputConnection();
+        if (connection == null) return "";
+        CharSequence before = connection.getTextBeforeCursor(96, 0);
+        if (before == null) return "";
+        String text = before.toString();
+        if (text.matches("(?s).*(物理|力学|电磁|热学|量子|波动|能量|速度|电路).*")) return "物理";
+        if (text.matches("(?s).*(代数|矩阵|线性|向量|空间|映射|特征).*")) return "高等代数";
+        if (text.matches("(?s).*(数学|微积分|导数|积分|级数|极限).*")) return "微积分";
+        return "";
     }
 
     private static long position(int start, int end) { return ((long) start << 32) | (end & 0xffffffffL); }
@@ -183,14 +201,16 @@ public final class KeyboardService extends InputMethodService {
         long target = position(left, right);
         if (pendingPositions.contains(target)) {
             while (!pendingPositions.isEmpty() && pendingPositions.removeFirst() != target) { }
+            sendSession();
             return;
         }
-        if (anchor == left && focus == right) return;
+        if (anchor == left && focus == right) { sendSession(); return; }
         anchor = left;
         focus = right;
         pendingPositions.clear();
         voice.cancel();
         if (visible && ready && !secret) web.evaluateJavascript("window.sujianCursor?.(" + generation + ")", null);
+        sendSession();
     }
 
     private void message(String raw) {
@@ -231,7 +251,17 @@ public final class KeyboardService extends InputMethodService {
                     } finally { target.endBatchEdit(); }
                     return;
                 }
-                case "voiceConfig" -> { voice.enable(voiceEligible && request.optBoolean("enabled")); return; }
+                case "voiceConfig" -> {
+                    org.json.JSONArray rawBias = request.optJSONArray("bias");
+                    java.util.ArrayList<String> bias = new java.util.ArrayList<>();
+                    if (rawBias != null) for (int i = 0; i < Math.min(64, rawBias.length()); i++) {
+                        String term = rawBias.optString(i);
+                        if (!term.isEmpty() && term.length() <= 48) bias.add(term);
+                    }
+                    voice.configure(request.optBoolean("system"), request.optString("language", "zh-CN"), bias);
+                    voice.enable(voiceEligible && request.optBoolean("enabled"));
+                    return;
+                }
                 case "voiceStart" -> { if (voiceEligible) voice.start(false); return; }
                 case "voiceStop" -> { voice.finish(); return; }
                 case "voiceCancel" -> { voice.cancel(); return; }

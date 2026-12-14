@@ -2,6 +2,7 @@ package io.github.ethanslsj.sujian;
 
 import android.Manifest;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.hardware.Sensor;
@@ -11,16 +12,18 @@ import android.hardware.SensorManager;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 final class VoiceInput implements SensorEventListener, AutoCloseable {
-    interface Listener { void show(String phase, String text); }
+    interface Listener { void show(String phase, String text, String engine, ArrayList<String> candidates); }
 
     static SharedPreferences options(Context context) {
         return context.getSharedPreferences("voice", Context.MODE_PRIVATE);
@@ -37,8 +40,16 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
 
     private static final class Capture {
         final boolean automatic;
+        volatile boolean system;
+        final String language;
+        final ArrayList<String> bias;
         volatile boolean stop;
-        Capture(boolean automatic) { this.automatic = automatic; }
+        Capture(boolean automatic, boolean system, String language, ArrayList<String> bias) {
+            this.automatic = automatic;
+            this.system = system;
+            this.language = language;
+            this.bias = bias;
+        }
     }
 
     private final Context context;
@@ -48,11 +59,14 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Capture active;
+    private android.speech.SpeechRecognizer recognizer;
     private final Runnable approach = () -> start(true);
     private final Runnable leave = () -> { if (active != null && active.automatic) finish(); };
-    private final Runnable timeout = this::finish;
+    private final Runnable timeout = this::onTimeout;
     private final Runnable unload = () -> worker.execute(this::releaseModel);
-    private boolean allowed, registered, armed, near, preview;
+    private boolean allowed, registered, armed, near, preview, preferSystem;
+    private String language = "zh-CN";
+    private ArrayList<String> bias = new ArrayList<>();
     private OfflineSpeech speech;
 
     VoiceInput(Context context, Listener listener) {
@@ -67,7 +81,8 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
         if (!value) cancel();
         boolean watch = value && proximity != null && granted(context) && options(context).getBoolean("automatic", false);
         if (watch && !registered) {
-            near = armed = false;
+            near = false;
+            armed = true;
             registered = sensors.registerListener(this, proximity, SensorManager.SENSOR_DELAY_NORMAL);
         } else if (!watch && registered) {
             sensors.unregisterListener(this);
@@ -79,7 +94,8 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
 
     @Override public void onSensorChanged(SensorEvent event) {
         if (!registered || !allowed) return;
-        boolean close = event.values[0] < Math.min(5f, proximity.getMaximumRange());
+        float maximum = proximity.getMaximumRange();
+        boolean close = maximum > 0 ? event.values[0] < maximum * .5f : event.values[0] <= .5f;
         if (close == near && (armed || near)) return;
         near = close;
         main.removeCallbacks(approach);
@@ -100,16 +116,91 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
         if (!granted(context)) {
             if (!automatic) {
                 preview = true;
-                listener.show("permission", "请先在键盘设置中允许使用麦克风");
+                listener.show("permission", "请先在键盘设置中允许使用麦克风", "offline", null);
             }
             return;
         }
         preview = false;
         main.removeCallbacks(unload);
-        Capture current = new Capture(automatic);
+        Capture current = new Capture(automatic, preferSystem, language, new ArrayList<>(bias));
         active = current;
-        listener.show("preparing", "");
-        worker.execute(() -> capture(current));
+        listener.show("preparing", "", current.system ? "system" : "offline", null);
+        if (current.system) startSystem(current);
+        else worker.execute(() -> capture(current));
+    }
+
+    void configure(boolean system, String language, ArrayList<String> bias) {
+        this.preferSystem = system;
+        this.language = language != null && language.equals("en-US") ? "en-US" : "zh-CN";
+        this.bias = bias == null ? new ArrayList<>() : new ArrayList<>(bias.subList(0, Math.min(64, bias.size())));
+    }
+
+    private void startSystem(Capture current) {
+        if (!android.speech.SpeechRecognizer.isRecognitionAvailable(context)) {
+            fallbackOrFail(current);
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                recognizer = android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(context);
+            } else recognizer = android.speech.SpeechRecognizer.createSpeechRecognizer(context);
+            recognizer.setRecognitionListener(new android.speech.RecognitionListener() {
+                @Override public void onReadyForSpeech(android.os.Bundle params) { deliver(current, "listening", ""); }
+                @Override public void onBeginningOfSpeech() { }
+                @Override public void onRmsChanged(float rmsdB) { }
+                @Override public void onBufferReceived(byte[] buffer) { }
+                @Override public void onEndOfSpeech() { deliver(current, "finishing", ""); }
+                @Override public void onError(int error) {
+                    if (active != current) return;
+                    destroyRecognizer();
+                    if (current.stop) deliver(current, "error", "听写已结束，请重试");
+                    else fallbackOrFail(current);
+                }
+                @Override public void onResults(android.os.Bundle results) {
+                    if (active != current) return;
+                    ArrayList<String> matches = results == null ? null : results.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    rank(matches, current.bias);
+                    ArrayList<String> candidates = matches == null ? new ArrayList<>() : distinct(matches);
+                    String text = candidates.isEmpty() ? "" : candidates.get(0);
+                    destroyRecognizer();
+                    deliver(current, text.isEmpty() ? "error" : "review", text, candidates);
+                }
+                @Override public void onPartialResults(android.os.Bundle partial) {
+                    ArrayList<String> matches = partial == null ? null : partial.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (matches != null && !matches.isEmpty()) deliver(current, "listening", matches.get(0));
+                }
+                @Override public void onEvent(int eventType, android.os.Bundle params) { }
+            });
+            Intent request = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, current.language)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+            if (Build.VERSION.SDK_INT >= 33 && !current.bias.isEmpty()) {
+                request.putStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_BIASING_STRINGS, current.bias);
+            }
+            main.postDelayed(() -> { if (active == current && !current.stop) main.postDelayed(timeout, 45000); }, 0);
+            recognizer.startListening(request);
+        } catch (RuntimeException | LinkageError unavailable) {
+            destroyRecognizer();
+            fallbackOrFail(current);
+        }
+    }
+
+    private void fallbackOrFail(Capture current) {
+        if (active != current) return;
+        if (current.language.equals("zh-CN")) {
+            current.system = false;
+            listener.show("preparing", "系统识别不可用，切换到本机普通话识别", "offline", null);
+            worker.execute(() -> capture(current));
+        } else deliver(current, "error", "系统英文识别不可用，请安装或启用英文语音服务");
+    }
+
+    private void destroyRecognizer() {
+        if (recognizer == null) return;
+        try { recognizer.cancel(); } catch (RuntimeException ignored) { }
+        try { recognizer.destroy(); } catch (RuntimeException ignored) { }
+        recognizer = null;
     }
 
     private void deliver(Capture current, String phase, String text) {
@@ -121,8 +212,48 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
                 main.removeCallbacks(timeout);
                 main.postDelayed(unload, 90000);
             } else if (current.stop) return;
-            listener.show(phase, text);
+            listener.show(phase, text, current.system ? "system" : "offline", null);
         });
+    }
+
+    private void deliver(Capture current, String phase, String text, ArrayList<String> candidates) {
+        main.post(() -> {
+            if (active != current || !allowed) return;
+            if (phase.equals("review") || phase.equals("error")) {
+                active = null;
+                preview = true;
+                main.removeCallbacks(timeout);
+                main.postDelayed(unload, 90000);
+            } else if (current.stop) return;
+            listener.show(phase, text, current.system ? "system" : "offline", candidates);
+        });
+    }
+
+    private static ArrayList<String> distinct(ArrayList<String> values) {
+        ArrayList<String> result = new ArrayList<>();
+        if (values == null) return result;
+        for (String value : values) if (value != null && !value.trim().isEmpty() && !result.contains(value.trim())) result.add(value.trim());
+        return result;
+    }
+
+    private static void rank(ArrayList<String> values, ArrayList<String> bias) {
+        if (values == null || bias.isEmpty()) return;
+        values.sort((left, right) -> Integer.compare(biasScore(right, bias), biasScore(left, bias)));
+    }
+
+    private static int biasScore(String candidate, ArrayList<String> bias) {
+        int score = 0;
+        for (String term : bias) if (candidate.contains(term)) score += term.length();
+        return score;
+    }
+
+    private void onTimeout() {
+        Capture current = active;
+        if (current == null) return;
+        if (recognizer != null) {
+            destroyRecognizer();
+            deliver(current, "error", "系统语音服务响应超时，请重试");
+        } else finish();
     }
 
     private void capture(Capture current) {
@@ -176,7 +307,15 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
     void finish() {
         if (active == null || active.stop) return;
         active.stop = true;
-        listener.show("finishing", "");
+        if (recognizer != null) {
+            Capture current = active;
+            try { recognizer.stopListening(); } catch (RuntimeException unavailable) {
+                destroyRecognizer();
+                deliver(current, "error", "系统语音服务未完成本次听写");
+            }
+            return;
+        }
+        listener.show("finishing", "", active.system ? "system" : "offline", null);
     }
 
     void cancel() {
@@ -186,8 +325,9 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
         if (active == null && !preview) return;
         if (active != null) active.stop = true;
         active = null;
+        destroyRecognizer();
         preview = false;
-        listener.show("idle", "");
+        listener.show("idle", "", "offline", null);
         main.removeCallbacks(unload);
         main.postDelayed(unload, 90000);
     }

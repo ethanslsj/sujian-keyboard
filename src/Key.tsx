@@ -137,7 +137,7 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
         return { key: button.dataset.key!, x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height }
       })) : undefined
     stop()
-    if (!g.handled && (g.index >= 0 || slide || Math.hypot(e.clientX - g.x, e.clientY - g.y) < 76)) input.press(key, false, evidence)
+    if (!g.handled && (g.index >= 0 || slide || Math.hypot(e.clientX - g.x, e.clientY - g.y) < 76)) input.press(key, false, evidence, kind === 'plain')
   }
 
   const active = pressed || input.physical === id
@@ -150,7 +150,7 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
       onPointerDown={down} onPointerMove={drag} onPointerUp={up}
       onPointerCancel={stop} onLostPointerCapture={(e) => { if (gesture.current.pointer === e.pointerId) stop() }}
       onContextMenu={(e) => e.preventDefault()}
-      onClick={(e) => { if (!e.detail && performance.now() - lastPointerUp.current > 480) { feedback(settings); input.press(id) } }}
+      onClick={(e) => { if (!e.detail && performance.now() - lastPointerUp.current > 480) { feedback(settings); input.press(id, false, undefined, kind === 'plain') } }}
     >
       <span className="cap">
         {hint && <span className="hint" aria-hidden>{hint}</span>}

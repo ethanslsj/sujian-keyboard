@@ -95,7 +95,7 @@ export default function App() {
             </div>
             <div className="flex items-center">
               <ClipboardButton clips={clips} />
-              {input.layout === 'math' && <button className="format-switch" aria-label="切换数学输出格式" onClick={() => setSettings({ ...settings, latex: !settings.latex })}>{settings.latex ? 'LaTeX' : '符号'}<span>⇄</span></button>}
+              {input.layout === 'math' && <button className="format-switch" aria-label="切换数学输出格式" onClick={() => { if (settings.latex) input.leaveMath(); setSettings({ ...settings, latex: !settings.latex }) }}>{settings.latex ? 'LaTeX' : '符号'}<span>⇄</span></button>}
               <button aria-label="切换排版预览" onClick={() => setPreview(!preview)}>{preview ? <EyeOff size={17} /> : <Eye size={17} />}</button>
             </div>
           </div>

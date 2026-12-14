@@ -7,6 +7,8 @@ export type Session = {
   numberKeys: string
   privateField: boolean
   latin: boolean
+  noSuggestions?: boolean
+  context?: '微积分' | '高等代数' | '物理'
   action: string
   voiceEligible: boolean
   clipboardEligible: boolean
@@ -14,7 +16,7 @@ export type Session = {
 
 export type ClipItem = { key: string; text: string; pinned: boolean }
 export type ClipState = { enabled: boolean; items: ClipItem[]; notice: string }
-export type VoiceState = { id: number; phase: 'idle' | 'permission' | 'preparing' | 'listening' | 'finishing' | 'review' | 'error'; text: string }
+export type VoiceState = { id: number; phase: 'idle' | 'permission' | 'preparing' | 'listening' | 'finishing' | 'review' | 'error'; text: string; engine?: 'system' | 'offline'; candidates?: string[] }
 
 declare global {
   interface Window {

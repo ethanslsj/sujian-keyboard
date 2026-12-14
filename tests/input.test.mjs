@@ -15,7 +15,7 @@ const vite = await createServer({
 after(() => vite.close())
 const { candidates, installExtension, scienceTerms } = await vite.ssrLoadModule('/src/ime.ts')
 const { readPacked } = await vite.ssrLoadModule('/src/packed.ts')
-const { templateFrame, nextSlot, commandChoices } = await vite.ssrLoadModule('/src/math.ts')
+const { templateFrame, nextSlot, commandChoices, exitFormula, trimEmptyFormula } = await vite.ssrLoadModule('/src/math.ts')
 const { touchEvidence, decodeTouch } = await vite.ssrLoadModule('/src/spatial.ts')
 const { suggestEnglish } = await vite.ssrLoadModule('/src/spelling.ts')
 const { frame, deleteAt, typeSymbol, offsetBy } = await vite.ssrLoadModule('/src/text.ts')
@@ -197,6 +197,16 @@ test('math templates fill selected slots and do not nest dollar wrappers', () =>
   assert.equal(nested.text, '(√(□))/(□)')
   const wrapped = typeSymbol(nested, '(')
   assert.equal(wrapped.text.slice(wrapped.start, wrapped.end), '□')
+})
+
+test('inline, display and escaped dollars keep a single balanced formula', () => {
+  const add = (doc, value) => templateFrame(doc, value, true)
+  assert.deepEqual(add(frame('$$a$$', 3), 'b'), frame('$$ab$$', 4))
+  assert.deepEqual(add(frame('\\$5 '), 'c'), frame('\\$5 $c$', 6))
+  assert.deepEqual(add(frame('$x$'), 'y'), frame('$xy$', 3))
+  assert.deepEqual(add(frame('a$x$b', 2, 3), '\\sqrt{□}'), frame('a$\\sqrt{x}$b', 10))
+  assert.deepEqual(exitFormula(frame('a$x$b', 3)), frame('a$x$b', 4))
+  assert.deepEqual(trimEmptyFormula(deleteAt(add(frame('hello '), 'c'))), frame('hello '))
 })
 
 test('grapheme deletion preserves emoji families and combining marks', () => {

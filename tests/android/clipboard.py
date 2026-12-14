@@ -82,11 +82,11 @@ def select_demo():
     time.sleep(.3)
 
 
-def expect_paste(item, expected, name, row_y=1646):
+def expect_paste(item, name, row_y=1646):
     select_demo()
     panel()
     tap(300, row_y)
-    s.check(name, s.text('query'), expected)
+    s.check(name, s.text('query'), 'A' + item + 'B')
 
 
 def run():
@@ -121,8 +121,8 @@ def run():
     tap(936, 1646)  # Pin Algebra.
     back()
     copy(formula)
-    expect_paste('Algebra', 'AAlgebraB', 'pinned clip stays first', 1646)
-    expect_paste(formula, 'A' + formula + 'B', 'paste Unicode over a selection', 1764)
+    expect_paste('Algebra', 'pinned clip stays first')
+    expect_paste(formula, 'paste Unicode over a selection', 1764)
     show_ime()
     tap(995, 1945)  # Math backspace, just before the preserved suffix.
     s.check('backspace after selection paste preserves the suffix', s.text('query'), 'A' + formula[:-1] + 'B')
@@ -130,6 +130,9 @@ def run():
     panel()
     tap(1024, 1764)  # Delete the unpinned formula in row two.
     back()
+    # Row one is pinned even if a forbidden copy leaks into history. Check
+    # the newest unpinned row, where any new copy would replace this marker.
+    inject('Visible')
     for field in ('sensitive', 'private', 'restricted', 'pin'):
         if field == 'sensitive':
             inject('blocked-sensitive', True)
@@ -137,19 +140,17 @@ def run():
             s.focus(field)
             inject('blocked-' + field)
             s.focus('query')
-        expect_paste('Algebra', 'AAlgebraB', 'skip copies in ' + field)
+        expect_paste('Visible', 'skip copies in ' + field, 1764)
 
-    show_ime()
     show_ime()
     tap(805, 1360)  # Pause history during this temporary privacy session.
     s.snap('clipboard-private-on')
     inject('blocked-temporary')
-    show_ime()
-    tap(700, 1360)  # With clipboard controls hidden, the privacy button shifts left.
+    tap(805, 1360)  # The shield stays anchored next to Settings.
     s.snap('clipboard-private-off')
-    expect_paste('Algebra', 'AAlgebraB', 'skip temporary private copy')
+    expect_paste('Visible', 'skip temporary private copy', 1764)
     copy('After')
-    expect_paste('After', 'AAfterB', 'recording resumes after privacy mode', 1764)
+    expect_paste('After', 'recording resumes after privacy mode', 1764)
 
     show_ime()
     panel()
@@ -164,7 +165,7 @@ def run():
     tap(625, 1930)  # Confirm clear.
     back()
     copy('New')
-    expect_paste('New', 'ANewB', 'history remains enabled after clear')
+    expect_paste('New', 'history remains enabled after clear')
 
     show_ime()
     panel()

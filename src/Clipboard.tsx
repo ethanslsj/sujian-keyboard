@@ -4,13 +4,14 @@ import { android, send, type ClipItem, type ClipState } from './android'
 import type { KeyboardController } from './useKeyboard'
 
 type Action = 'enable' | 'disable' | 'clear' | 'delete' | 'pin'
+export const clipLimit = 50
 const empty: ClipState = { enabled: false, items: [], notice: '' }
 
 // The browser edition only sees explicit clipboard events in this note. No
 // polling, clipboard-read permission or persistent browser storage is needed.
 function newest(items: ClipItem[], entry: ClipItem) {
   return [entry, ...items.filter(item => item.key !== entry.key)]
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned)).slice(0, 20)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned)).slice(0, clipLimit)
 }
 
 export function useClipboard(input: KeyboardController) {
@@ -88,14 +89,14 @@ export function ClipboardSheet({ clips, web = false }: Props) {
       <button className="clip-back" aria-label="返回键盘" onClick={() => clips.setOpen(false)}><ArrowLeft size={18} /></button>
       <strong>剪贴板</strong>
       {state?.enabled && <>
-        <small>{state.items.length}/20</small>
+        <small>{state.items.length}/{clipLimit}</small>
         <button disabled={!state.items.length} aria-label="清空剪贴板历史" onClick={() => setConfirm('clear')}>清空</button>
         <button aria-label="关闭剪贴板历史" onClick={() => setConfirm('disable')}>关闭历史</button>
       </>}
     </div>
     {!state ? <div className="clip-message" role="status">读取中…</div>
       : !state.enabled ? <div className="clip-message">
-        <p>{android ? '使用素键时，在本机保存当前和新复制的文本。最多 20 条，未固定的保留 24 小时。' : '仅记录在本页复制、剪切或粘贴的文本，最多 20 条。刷新或关闭页面后清空。'}</p>
+        <p>{android ? `使用素键时，在本机保存当前和新复制的文本。最多 ${clipLimit} 条，未固定的保留 24 小时。` : `仅记录在本页复制、剪切或粘贴的文本，最多 ${clipLimit} 条。刷新或关闭页面后清空。`}</p>
         <button className="clip-primary" onClick={() => act('enable')}>开启剪贴板历史</button>
       </div>
       : confirm ? <div className="clip-message">

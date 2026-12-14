@@ -17,6 +17,7 @@ export const defaults = {
   learning: true,
   keepDraft: false,
   latex: false,
+  systemSpeech: false,
   doubleSpace: true,
 }
 export type Preferences = typeof defaults

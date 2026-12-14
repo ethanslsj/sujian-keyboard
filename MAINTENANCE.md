@@ -48,9 +48,9 @@ npm run build
 
 ## Android 签名与更新
 
-正式包使用 `io.github.ethanslsj.sujian`。升级时保留包名和签名，递增 `android/app/build.gradle` 中的 `versionCode`，并同步 `versionName`、`package.json` 和锁文件中的版本号。2.3.0 使用通用版本码 `203000`，单架构 APK 使用 `203001` 至 `203004`，便于商店按设备送达精简安装包。
+正式包使用 `io.github.ethanslsj.sujian`。升级时保留包名和签名，递增 `android/app/build.gradle` 中的 `versionCode`，并同步 `versionName`、`package.json` 和锁文件中的版本号。2.4.0 使用通用版本码 `204000`，单架构 APK 使用 `204001` 至 `204004`，便于商店按设备送达精简安装包。
 
-2.0.0 至 2.3.0 的签名证书 SHA-256 均为 `d7cd8c525a19dc974ec34b626c529c70aae7ee9ec4093b582fb12cc25b876fe3`。证书指纹用于核对发布者。2.3.0 起各安装包的散列记录在 `SHA256SUMS-<version>.txt`，之前版本使用 `SHA256SUMS.txt`。
+2.0.0 至 2.4.0 的签名证书 SHA-256 均为 `d7cd8c525a19dc974ec34b626c529c70aae7ee9ec4093b582fb12cc25b876fe3`。证书指纹用于核对发布者。2.3.0 起各安装包的散列记录在 `SHA256SUMS-<version>.txt`，之前版本使用 `SHA256SUMS.txt`。
 
 维护者本机使用 Windows 当前账户的 DPAPI 保护签名口令。`%LOCALAPPDATA%\SujianKeyboard\signing` 内有 `sujian.p12` 和 `pass.dpapi`，两者均不在仓库内。仅复制 DPAPI 文件不能保证换机后恢复。重装系统或更换账户前，可将密钥另存为使用独立口令保护的 PKCS#12 文件，并将口令与备份分开保管。
 

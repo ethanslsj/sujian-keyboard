@@ -1,5 +1,12 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.sujian.testeditor">
     <application android:allowBackup="false" android:label="Sujian Test Editor" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".TestEditor" android:exported="true" android:windowSoftInputMode="adjustResize" android:launchMode="singleTop" />
+        <service android:name=".TestSpeechService" android:exported="true" android:label="Sujian Test Speech"
+            android:permission="android.permission.BIND_RECOGNITION_SERVICE">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

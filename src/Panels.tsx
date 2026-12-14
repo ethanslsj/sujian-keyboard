@@ -9,6 +9,7 @@ import './panels.css'
 import { extensionMeta, loadExtension, removeExtension, useExtension } from './extension'
 import { coreWordCount, scienceTerms } from './ime'
 import { android, send } from './android'
+import { clipLimit } from './Clipboard'
 
 const titles = { settings: '键盘设置', privacy: '本地模式', dictionary: '个人词库', guide: '使用技巧', assistant: '输入助手' }
 type Screen = keyof typeof titles
@@ -47,10 +48,10 @@ function BreathInput() {
     <h3>离线听写</h3>
     <button role="switch" className="setting-row" aria-label="气息输入" aria-checked={status.automatic} disabled={!status.sensor}
       onClick={() => status.automatic ? send('voiceDisable') : send('voicePermission', undefined, { automatic: true })}>
-      <span>气息输入<small>{status.sensor ? '中文键盘打开时，靠近听筒开始听写，移开后预览文字。' : '此设备没有接近传感器，可点麦克风手动听写。'}</small></span><span className="switch" />
+      <span>气息输入<small>{status.sensor ? '靠近听筒开始听写，移开后检查文字并确认。' : '此设备没有接近传感器，可点麦克风手动听写。'}</small></span><span className="switch" />
     </button>
     <button className="setting-row" onClick={() => send(status.granted ? 'voiceSystem' : 'voicePermission')}>
-      <span>{status.granted ? '管理麦克风权限' : '允许手动听写'}<small>点键盘上的麦克风说普通话。本机识别，不保存录音，确认后才上屏。</small></span><Mic />
+      <span>{status.granted ? '管理麦克风权限' : '允许手动听写'}<small>中文使用本机识别；启用系统识别后可听写中英文。确认后才上屏。</small></span><Mic />
     </button>
     {!status.granted && <button className="panel-note" onClick={() => send('voiceSystem')}>没有出现授权提示？去系统设置开启</button>}
   </>
@@ -200,7 +201,7 @@ function Assistant({ input, close, notify }: { input: KeyboardController; close:
 
 const tips = [
   ['混合拼音', '每个音节都可以只打前几个字母。例如 xxkj、xxkjian 和 xianxkjian 都能找到“线性空间”。'],
-  ...(android ? [['气息输入', '在设置中开启后，打开中文键盘，将手机上方的听筒靠近嘴边。看到“正在听”再说话，移开后检查文字并确认。也可单独允许手动听写。']] : []),
+  ...(android ? [['气息输入', '在设置中开启后，允许麦克风权限，打开字母键盘，将手机上方听筒靠近嘴边。出现听写面板后再说话，移开后检查文字并确认。也可单独手动听写。']] : []),
   ['拼音选词', '输入全拼或首字母简拼，空格选首词。长按逗号分隔音节，回车保留原文。实体键盘也可以按数字选词。'],
   ['移动光标', '在空格键上左右滑动，也可以在文字中直接点按或拖选。'],
   ['数字与长按', '长按、上滑或下滑第一排字母输入角标数字。长按其他字母或常用符号，滑动选择更多字符。'],
@@ -210,7 +211,7 @@ const tips = [
   ['拼音找符号', '中文模式下，试试输入 pai、genhao、qiuhe 或 alpha，直接在候选栏里选取对应符号。'],
   ['输入助手', '选择文字后轻点星光图标，在本地排版、精简、转换 LaTeX 或计算数值。'],
   ['公式模板', '在数理键盘的“模板”中插入分式、积分和矩阵。点击“下一格”或按 Tab 跳到下一个空位。工具栏可切换符号与 LaTeX。输入反斜杠加命令也能补全。'],
-  ['剪贴板历史', '点键盘上方的剪贴板图标开启。轻点粘贴，图钉可固定常用内容。最多 20 条，可固定 5 条。' + (android ? '未固定内容保留 24 小时。密码框、无痕输入和系统标记为敏感的内容不会记录。' : '只记住在本页复制、剪切或粘贴的文字，刷新即清空。')],
+  ['剪贴板历史', `点键盘上方的剪贴板图标开启。轻点粘贴，图钉可固定常用内容。最多 ${clipLimit} 条，可固定 5 条。` + (android ? '未固定内容保留 24 小时。密码框、无痕输入和系统标记为敏感的内容不会记录。' : '只记住在本页复制、剪切或粘贴的文字，刷新即清空。')],
   ['无痕输入', '笔记中轻点“本地输入”进入独立的临时输入区，停用词库学习和草稿保存。退出后恢复笔记并清空临时内容。'],
   android ? ['系统键盘', '在首页启用并选择素键。地球图标切换输入法，盾牌可在当前输入框暂停学习并停用个人词库，齿轮打开设置。密码框只直接输入，不学习词条。'] : ['放到主屏幕', '通过 HTTPS 打开后，在支持安装的手机浏览器中选择“添加到主屏幕”。网页剪贴板仅保存在当前页面，刷新后清空。'],
 ] as const
@@ -255,12 +256,13 @@ export default function Panels({ panel, setPanel, preferences, input, notify }: 
             {toggle('fuzzy', '模糊拼音', '补充平翘舌、n / l、in / ing 和 en / eng 的近音词')}
             {toggle('doubleSpace', '双击空格输入句号')}
             {toggle('latex', '默认输出 LaTeX', '关闭时使用可直接复制的数学符号')}
+            {android && toggle('systemSpeech', '优先使用系统语音识别', '支持中英文与语境提示；系统服务可能通过网络处理语音')}
             {link('dictionary', <BookOpen />)}
             {link('privacy', <ShieldCheck />)}
             {link('guide', <CircleHelp />)}
           </>}
           {panel === 'privacy' && <>
-            <p className="panel-note privacy-note">拼音候选、纠错、输入助手和剪贴板历史都在当前设备运行。{android ? '应用不申请联网权限。系统键盘不保存正文草稿。剪贴板历史首次手动开启，密码框和无痕输入期间暂停记录，并跳过系统标记为敏感的剪贴板。' : '联网仅下载你选择的扩展词库，不发送输入内容；词库和草稿只保存在此浏览器中。网页剪贴板历史需手动开启，保存在当前页面内存。'}</p>
+            <p className="panel-note privacy-note">拼音候选、纠错、输入助手和剪贴板历史都在当前设备运行。{android ? '应用不申请联网权限。系统键盘不保存正文草稿。剪贴板历史首次手动开启，密码框和无痕输入期间暂停记录，并跳过系统标记为敏感的剪贴板。开启系统语音识别后，声音由 Android 语音服务处理，服务可能联网。' : '联网仅下载你选择的扩展词库，不发送输入内容；词库和草稿只保存在此浏览器中。网页剪贴板历史需手动开启，保存在当前页面内存。'}</p>
             {toggle('learning', '学习选词习惯', '记住选中的短词和确认保留的拼写。关闭后停止新增，旧词条仍可在词库中管理。')}
             {toggle('keepDraft', '保留本地草稿', '再次打开时恢复输入内容。关闭后删除已保存的草稿。')}
             {link('dictionary', <BookOpen />)}

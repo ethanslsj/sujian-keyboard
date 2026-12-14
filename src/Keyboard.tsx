@@ -5,6 +5,7 @@ import { feedback, Key } from './Key'
 import { alternates, digits, emojiSets, formulas, mathLayouts, mathShortcuts, mathTabs, quickSymbols, row1, row2, row3 } from './layouts'
 import type { Preferences } from './preferences'
 import { scriptOf } from './text'
+import { toLatex } from './assistant'
 import type { KeyboardController } from './useKeyboard'
 
 interface BoardProps { input: KeyboardController; settings: Preferences }
@@ -175,7 +176,7 @@ export default function Keyboard({ input, settings }: BoardProps) {
         ) : math && mathTab === '公式' ? (
           <div className="formulas">
             {formulas.map(([name, expression]) => (
-              <button key={name} onClick={() => { feedback(settings); input.insert(expression) }}>
+              <button key={name} onClick={() => { feedback(settings); input.insertMath(settings.latex ? toLatex(expression) : expression) }}>
                 <span>{name}</span><span>{expression}</span>
               </button>
             ))}
