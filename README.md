@@ -2,7 +2,9 @@
 
 一把可以在 Android 的聊天框、笔记和搜索栏里使用的中文键盘。灰白键面配蓝色首选词，数理模式固定显示常用运算符和括号。拼音、英文、数理和普通话听写都在设备上运行。
 
-**[下载 Android APK · 2.2.0 · 66.2 MiB](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.2.0/Sujian-2.2.0.apk)**　[版本说明与校验文件](https://github.com/ethanslsj/sujian-keyboard/releases/tag/v2.2.0)　[报告问题](https://github.com/ethanslsj/sujian-keyboard/issues)
+**[下载素键 2.3.0 · ARM64 手机 · 44.85 MiB](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.3.0/Sujian-2.3.0-arm64-v8a.apk)**　[通用 APK · 54.70 MiB](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.3.0/Sujian-2.3.0-universal.apk)　[全部安装包和发布说明](https://github.com/ethanslsj/sujian-keyboard/releases/tag/v2.3.0)　[SHA-256 校验文件](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.3.0/SHA256SUMS-2.3.0.txt)　[报告问题](https://github.com/ethanslsj/sujian-keyboard/issues)
+
+多数近年的 Android 手机可选 ARM64 版。拿不准设备架构就选通用版。每个安装包都包含完整的离线词库和普通话听写模型，只需安装一个。
 
 <p>
   <img src="screenshots/android-mixed.png" width="30%" alt="输入 xxkjian，前两项为线性空间、信息空间" />
@@ -12,7 +14,7 @@
 
 ## 在手机上使用
 
-1. 用手机浏览器下载上方的 `.apk` 文件并安装。支持 Android 8.0 及以上版本。已安装本仓库 2.0.0、2.1.0 正式版的用户可以直接覆盖升级，保留个人词库和设置。
+1. 用手机浏览器下载上方的 `.apk` 文件并安装。支持 Android 8.0 及以上版本。已安装本仓库 2.0.0、2.1.0 或 2.2.0 正式版的用户可以直接覆盖升级，保留个人词库和设置。
 2. 打开素键，点「启用素键」，在系统输入法列表里打开素键。返回首页点「选择素键」。
 3. 点试打框，输入 `nihao` 后按空格，确认出现「你好」。在其他应用点输入框即可使用。地球按钮可切换到其他输入法。
 
@@ -52,7 +54,7 @@
 
 ## 离线与隐私
 
-Android APK 未申请联网权限。66,685 条基础记录、526,489 条扩展记录和普通话语音模型随包提供。扩展包约 9.0 MiB，默认启用。首次加载期间可先使用基础词库，点「仅用基础词库」可停用扩展。来源链接会交给外部浏览器打开。
+Android APK 未申请联网权限。66,685 条基础记录、526,489 条扩展记录和普通话语音模型随包提供。扩展词库在 APK 中约占 3.65 MiB，默认启用。首次加载期间可先使用基础词库，点「仅用基础词库」可停用扩展。来源链接会交给外部浏览器打开。
 
 麦克风仅用于本地听写，素键不保存或上传录音。密码框、数字框、隐私会话、英文模式或还有待选拼音时不启动听写。隐藏键盘或切换输入框会中止听写，未确认的文字会被丢弃。
 
@@ -76,7 +78,7 @@ npm run build
 ./android/gradlew -p android :app:assembleDebug :app:lintDebug
 ```
 
-首次构建 Android 包时，Gradle 会从 [Vosk 官方站点](https://alphacephei.com/vosk/models)下载约 41.9 MiB 的中文模型，校验后缓存到 `android/models/`。调试包位于 `android/app/build/outputs/apk/debug/app-debug.apk`，包名带 `.debug` 后缀。
+首次构建 Android 包时，Gradle 会从 [Vosk 官方站点](https://alphacephei.com/vosk/models)下载约 41.9 MiB 的中文模型，校验后缓存到 `android/models/`。通用调试包位于 `android/app/build/outputs/apk/debug/app-universal-debug.apk`，包名带 `.debug` 后缀。
 
 `npm start` 可单独运行网页版笔记，在浏览器打开 <http://localhost:4173>。Windows 也可在构建后双击 `Start-Sujian.cmd`。网页的扩展词库按需从部署站点下载，HTTPS 或 localhost 支持离线缓存。气息输入和离线听写仅在 Android 系统键盘中提供。
 

@@ -3,6 +3,8 @@ import { after, test } from 'node:test'
 import { createServer } from 'vite'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
+import { createHash } from 'node:crypto'
+import { packLexicon } from '../scripts/pack-lexicon.mjs'
 
 // Use Vite's TS and raw text loaders so tests exercise the exact bundled dictionaries.
 const vite = await createServer({
@@ -12,6 +14,7 @@ const vite = await createServer({
 })
 after(() => vite.close())
 const { candidates, installExtension, scienceTerms } = await vite.ssrLoadModule('/src/ime.ts')
+const { readPacked } = await vite.ssrLoadModule('/src/packed.ts')
 const { templateFrame, nextSlot, commandChoices } = await vite.ssrLoadModule('/src/math.ts')
 const { touchEvidence, decodeTouch } = await vite.ssrLoadModule('/src/spatial.ts')
 const { suggestEnglish } = await vite.ssrLoadModule('/src/spelling.ts')
@@ -232,6 +235,43 @@ test('touch probabilities help uncertain input but preserve exact pinyin and cor
   assert.equal(decodeTouch('nihap', '', [], true, evidence)[0].text, '你好')
   assert.equal(decodeTouch('nihao', '', [], true, evidence)[0].text, '你好')
   assert.ok(decodeTouch('nihap', '', [], false, evidence).every(c => c.kind !== 'correction'))
+})
+
+test('Android dictionary preserves all readings, frequencies, hint lists and candidate order', () => {
+  const source = JSON.parse(gunzipSync(readFileSync(new URL('../public/dictionaries/extended.json.gz', import.meta.url))))
+  const meta = JSON.parse(readFileSync(new URL('../src/data/extended-meta.json', import.meta.url)))
+  const bytes = packLexicon(source)
+  assert.equal(bytes.length, meta.packedBytes)
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), meta.packedSha256)
+  const binary = Uint8Array.from(bytes).buffer
+  assert.throws(() => readPacked(binary.slice(0, -1), meta.count))
+  const packed = readPacked(binary, meta.count)
+  const words = source.dictionary.split('\n')
+  assert.equal(packed.rows.length, words.length)
+  for (const [index, line] of words.entries()) {
+    const [code, text, frequency, lengths = ''] = line.split(' ')
+    const word = packed.word(index)
+    assert.equal(word.code, code)
+    assert.equal(word.text, text)
+    assert.equal(word.lengths, lengths)
+    assert.equal(word.weight, Math.log(parseInt(frequency, 36) + 1))
+  }
+  const hints = source.hints.split('\n')
+  assert.equal(packed.hints.length, hints.length)
+  for (const [index, line] of hints.entries()) {
+    const ids = Array.from(packed.ids(index), id => id.toString(36))
+    assert.equal(packed.hints.row(index) + ids.join(' '), line)
+  }
+  const cases = ['xxkj', 'xxkji', 'xxkjia', 'xxkjian', 'xxkjiande', 'lmcxiang', 'jiajshan', 'limancaixiang', 'mkswfczu', 'zhonggou', 'nihaoo', 'xi\'an']
+  const results = () => cases.map(py => candidates(py, '', [], true))
+  try {
+    installExtension(source.dictionary, source.hints)
+    const expected = results()
+    installExtension(packed)
+    assert.deepEqual(results(), expected)
+    checkMixed()
+  } finally { installExtension('', '') }
+  assert.ok(!candidates('jiajshan', '', [], true).some(c => c.text === '夹金山'))
 })
 
 test('extended pack improves vocabulary while retaining core sentence ranking', () => {

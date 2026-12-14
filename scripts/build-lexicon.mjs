@@ -2,6 +2,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
+import { packLexicon } from './pack-lexicon.mjs'
 
 const root = new URL('../', import.meta.url)
 const base = readFileSync(new URL('src/data/pinyin.txt', root), 'utf8').trim().split('\n')
@@ -61,9 +62,15 @@ writeFileSync(coreHints, withOverflow(original, base.map(line => {
 })))
 const packedHints = withOverflow([...hints].map(([tag, ids]) => tag + ' ' + ids.map(i=>i.toString(36)).join(' ')), rows)
 const data = { version: 1, id: 'rime-ice-2026', count: rows.length, dictionary: packed, hints: packedHints }
-const bytes = gzipSync(JSON.stringify(data), { level: 9 })
+const json = Buffer.from(JSON.stringify(data))
+const bytes = gzipSync(json, { level: 9 })
 mkdirSync(new URL('public/dictionaries/', root), { recursive: true })
 writeFileSync(new URL('public/dictionaries/extended.json.gz', root), bytes)
-const metadata = { id: data.id, count: rows.length, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), source: 'https://github.com/iDvel/rime-ice', license: 'GPL-3.0', built: new Date().toISOString().slice(0,10) }
+const binary = packLexicon(data)
+const metadata = {
+  id: data.id, count: rows.length, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
+  packedBytes: binary.length, packedSha256: createHash('sha256').update(binary).digest('hex'),
+  source: 'https://github.com/iDvel/rime-ice', license: 'GPL-3.0', built: new Date().toISOString().slice(0,10),
+}
 writeFileSync(new URL('src/data/extended-meta.json', root), JSON.stringify(metadata, null, 2))
 console.log(JSON.stringify(metadata))

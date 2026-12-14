@@ -4,17 +4,20 @@ import android.content.Context;
 
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.brotli.dec.BrotliInputStream;
 import org.vosk.LibVosk;
 import org.vosk.Model;
 import org.vosk.Recognizer;
 
-import java.io.BufferedInputStream;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 final class OfflineSpeech implements AutoCloseable {
     static final int RATE = 16000;
@@ -67,21 +70,50 @@ final class OfflineSpeech implements AutoCloseable {
 
     private static void extract(Context context, File stage) throws IOException {
         String prefix = stage.getCanonicalPath() + File.separator;
-        byte[] buffer = new byte[65536];
-        try (ZipInputStream source = new ZipInputStream(new BufferedInputStream(context.getAssets().open("mandarin.pack")))) {
-            ZipEntry entry;
-            while ((entry = source.getNextEntry()) != null) {
-                if (entry.isDirectory()) continue;
-                if (!entry.getName().startsWith(VERSION + "/")) throw new IOException("Unexpected model layout");
-                File target = new File(stage, entry.getName().substring(VERSION.length() + 1));
+        byte[] planes = new byte[256 * 1024];
+        byte[] block = new byte[planes.length];
+        try (InputStream asset = context.getAssets().open("mandarin.pack");
+             DataInputStream source = new DataInputStream(new BrotliInputStream(asset))) {
+            // SJV1, written by scripts/compress-voice.mjs. Restore the exact
+            // original byte order before checking and installing each file.
+            if (source.readInt() != 0x534a5631) throw new IOException("Unknown model format");
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            int nameLength;
+            while ((nameLength = source.readUnsignedByte()) != 0) {
+                byte[] name = new byte[nameLength];
+                source.readFully(name);
+                File target = new File(stage, new String(name, StandardCharsets.US_ASCII));
                 if (!target.getCanonicalPath().startsWith(prefix)) throw new IOException("Invalid model path");
+                int remaining = source.readInt();
+                if (remaining < 0) throw new IOException("Invalid model length");
+                byte[] expected = new byte[32];
+                source.readFully(expected);
                 File parent = target.getParentFile();
                 if (parent == null || (!parent.mkdirs() && !parent.isDirectory())) throw new IOException("No model storage");
                 try (FileOutputStream output = new FileOutputStream(target)) {
-                    int size;
-                    while ((size = source.read(buffer)) != -1) output.write(buffer, 0, size);
+                    while (remaining > 0) {
+                        int size = Math.min(remaining, block.length);
+                        int stride = source.readUnsignedByte();
+                        if (stride == 0 || stride > 20) throw new IOException("Invalid model stride");
+                        if (stride == 1) {
+                            source.readFully(block, 0, size);
+                        } else {
+                            source.readFully(planes, 0, size);
+                            int pos = 0;
+                            for (int lane = 0; lane < stride; lane++) {
+                                for (int i = lane; i < size; i += stride) block[i] = planes[pos++];
+                            }
+                        }
+                        output.write(block, 0, size);
+                        digest.update(block, 0, size);
+                        remaining -= size;
+                    }
                 }
+                if (!MessageDigest.isEqual(expected, digest.digest())) throw new IOException("Corrupt model file");
             }
+            if (source.read() != -1) throw new IOException("Unexpected model data");
+        } catch (NoSuchAlgorithmException missing) {
+            throw new IOException(missing);
         }
     }
 

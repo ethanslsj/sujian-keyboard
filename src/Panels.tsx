@@ -111,7 +111,7 @@ function WordBook({ prefs }: { prefs: Prefs }) {
         <strong>基础词库 · {(coreWordCount / 10000).toFixed(1)} 万条</strong>
         <p>含微积分、高等代数和物理共 {scienceTerms.length} 条专业词。试试 xxkjian（线性空间）、echjfen（二重积分）。</p>
         <strong>扩展词库 · +{(extensionMeta.count / 10000).toFixed(1)} 万条</strong>
-        <p>补充日常用语、专业词汇和生僻字。约 {(extensionMeta.bytes / 1048576).toFixed(1)} MiB，{android ? '随安装包提供，系统键盘与笔记共用。' : '按需下载并保存在本机。只下载词库文件，不上传输入内容。'}</p>
+        <p>补充日常用语、专业词汇和生僻字。{android ? '随安装包提供，系统键盘与笔记共用。' : `约 ${(extensionMeta.bytes / 1048576).toFixed(1)} MiB，按需下载并保存在本机。只下载词库文件，不上传输入内容。`}</p>
         <div className="pack-actions">
           {extension.phase === 'ready' ? <button className="secondary" onClick={() => void removeExtension()}>{android ? '仅用基础词库' : '移除扩展包'}</button> : <button className="primary" disabled={extension.phase === 'loading'} onClick={() => void loadExtension()}>{extension.phase === 'loading' ? '正在加载…' : android ? '启用扩展词库' : extension.phase === 'error' ? '重新下载' : '下载并启用'}</button>}
           <a href="https://github.com/iDvel/rime-ice" target="_blank" rel="noreferrer" onClick={event => { if (android) { event.preventDefault(); send('source') } }}>来源与许可</a>

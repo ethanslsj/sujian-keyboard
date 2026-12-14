@@ -199,9 +199,37 @@ Distributed here under the Apache License, Version 2.0 option.
 Vosk lightweight Mandarin model vosk-model-small-cn-0.22, Alpha Cephei
 https://alphacephei.com/vosk/models
 https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip
-Apache License, Version 2.0. The archive is renamed to mandarin.pack in
-Android assets. Model weights and the original README are unchanged.
-SHA-256: 3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba
+Apache License, Version 2.0. Repacked losslessly as mandarin.pack using
+byte shuffling and Brotli. Each file, including the original README and
+all model weights, is restored byte for byte.
+Original ZIP SHA-256: 3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba
 
 The full Apache License, Version 2.0 is included in rime-pinyin-simp.txt
 in this directory and at https://www.apache.org/licenses/LICENSE-2.0.txt.
+
+Google Brotli Java decoder 0.1.2 (org.brotli:dec), Brotli contributors
+https://github.com/google/brotli
+https://repo.maven.apache.org/maven2/org/brotli/dec/0.1.2/
+MIT License. Decodes the bundled Android dictionary and speech model.
+
+MIT License
+
+Copyright (c) 2013 Google Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

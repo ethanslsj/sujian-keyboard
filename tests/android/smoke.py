@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 serial = os.environ.get('SUJIAN_EMULATOR', 'emulator-5570')
+key_delay = float(os.environ.get('SUJIAN_KEY_DELAY', '0'))
 if not re.fullmatch(r'emulator-\d+', serial):
     raise SystemExit('Use a disposable Android emulator.')
 out = Path(__file__).resolve().parents[2] / 'test-results' / 'android'
@@ -48,6 +49,8 @@ for row, x, y in [('qwertyuiop', 60, 1627), ('asdfghjkl', 116, 1783), ('zxcvbnm'
 def press(*sequence):
     for id_ in sequence:
         tap(*keys[id_])
+        if key_delay:
+            time.sleep(key_delay)
     time.sleep(.15)
 
 
@@ -55,6 +58,8 @@ def number(sequence):
     for digit in sequence:
         index = '123456789-0.'.index(digit)
         tap(138 + (index % 3) * 265, 1515 + (index // 3) * 194)
+        if key_delay:
+            time.sleep(key_delay)
     time.sleep(.2)
 
 

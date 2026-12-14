@@ -3,12 +3,17 @@ apply plugin: 'com.android.application'
 def signingFile = System.getenv('SUJIAN_KEYSTORE')
 def pageDirectory = rootProject.file('../dist')
 def bundledAssets = layout.buildDirectory.dir('generated/keyboard-assets')
+def dictionarySource = rootProject.file('../public/dictionaries/extended.json.gz')
+def dictionaryFile = layout.buildDirectory.file('generated/optimized-dictionary/extended.pack').get().asFile
 def voiceFile = rootProject.file('models/vosk-model-small-cn-0.22.zip')
 def voiceSha = '3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba'
+def modelDirectory = layout.buildDirectory.dir('intermediates/voice-source').get().asFile
+def voicePack = layout.buildDirectory.file('generated/optimized-model/mandarin.pack').get().asFile
 
 dependencies {
     implementation 'com.alphacephei:vosk-android:0.3.75@aar'
     implementation 'net.java.dev.jna:jna:5.18.1@aar'
+    implementation 'org.brotli:dec:0.1.2'
 }
 
 tasks.register('prepareVoiceModel') {
@@ -26,6 +31,25 @@ tasks.register('prepareVoiceModel') {
     }
 }
 
+tasks.register('extractVoiceModel', Sync) {
+    dependsOn 'prepareVoiceModel'
+    inputs.property('voiceSha', voiceSha)
+    from(zipTree(voiceFile))
+    into modelDirectory
+    doFirst {
+        if (java.security.MessageDigest.getInstance('SHA-256').digest(voiceFile.bytes).encodeHex().toString() != voiceSha) throw new GradleException('Unexpected Mandarin model')
+    }
+}
+
+tasks.register('compressVoiceModel', Exec) {
+    dependsOn 'extractVoiceModel'
+    inputs.dir modelDirectory
+    inputs.file rootProject.file('../scripts/compress-voice.mjs')
+    outputs.file voicePack
+    commandLine 'node', rootProject.file('../scripts/compress-voice.mjs').absolutePath,
+        new File(modelDirectory, voiceFile.name - '.zip').absolutePath, voicePack.absolutePath
+}
+
 android {
     namespace 'io.github.ethanslsj.sujian'
     compileSdk 36
@@ -33,8 +57,8 @@ android {
         applicationId 'io.github.ethanslsj.sujian'
         minSdk 26
         targetSdk 36
-        versionCode 20200
-        versionName '2.2.0'
+        versionCode 20300
+        versionName '2.3.0'
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64' }
         testInstrumentationRunner 'io.github.ethanslsj.sujian.SpeechProbe'
     }
@@ -63,30 +87,49 @@ android {
     }
     sourceSets.main.assets.srcDir bundledAssets
     androidResources { noCompress += ['pack'] }
-    // Keep a single download for all supported CPUs, extracting only this
-    // phone's native libraries during installation.
+    // Keep compressed native libraries to retain a compact universal APK.
     packaging { jniLibs { useLegacyPackaging = true } }
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'
+            universalApk true
+        }
+    }
+}
+
+def abiCodes = ['arm64-v8a': 1, 'armeabi-v7a': 2, 'x86': 3, 'x86_64': 4]
+android.applicationVariants.all { variant ->
+    variant.outputs.each { output ->
+        def abi = output.getFilter(com.android.build.OutputFile.ABI)
+        output.versionCodeOverride = android.defaultConfig.versionCode * 10 + (abi == null ? 0 : abiCodes[abi])
+    }
+}
+
+tasks.register('prepareAndroidDictionary', Exec) {
+    inputs.file dictionarySource
+    inputs.file rootProject.file('../src/data/extended-meta.json')
+    inputs.file rootProject.file('../scripts/compress-android-dictionary.mjs')
+    inputs.file rootProject.file('../scripts/pack-lexicon.mjs')
+    outputs.file dictionaryFile
+    commandLine 'node', rootProject.file('../scripts/compress-android-dictionary.mjs').absolutePath, dictionaryFile.absolutePath
 }
 
 tasks.register('prepareKeyboardAssets', Sync) {
-    dependsOn 'prepareVoiceModel'
-    from(voiceFile) { rename { 'mandarin.pack' } }
-    inputs.property('voiceSha', voiceSha)
+    dependsOn 'compressVoiceModel', 'prepareAndroidDictionary'
+    from(voicePack)
+    from(dictionaryFile) { into 'dictionaries' }
     from(pageDirectory) {
-        include 'index.html', 'mark.svg', 'sujian*.png', 'sujian.webmanifest', 'licenses/**', 'dictionaries/extended.json.gz'
-        rename 'extended.json.gz', 'extended.pack'
+        include 'index.html', 'mark.svg', 'sujian*.png', 'sujian.webmanifest', 'licenses/**'
     }
     into bundledAssets
     inputs.file(rootProject.file('../src/data/extended-meta.json'))
     doFirst {
-        if (java.security.MessageDigest.getInstance('SHA-256').digest(voiceFile.bytes).encodeHex().toString() != voiceSha) throw new GradleException('Unexpected Mandarin model')
-        for (String item in ['index.html', 'dictionaries/extended.json.gz', 'licenses/rime-ice.txt', 'licenses/android-speech.txt', 'licenses/rime-pinyin-simp.txt']) {
+        for (String item in ['index.html', 'licenses/rime-ice.txt', 'licenses/android-speech.txt', 'licenses/rime-pinyin-simp.txt']) {
             if (!new File(pageDirectory, item).isFile()) throw new GradleException('Missing dist assets. Run npm ci and npm run build in the project root.')
         }
-        def metadata = new groovy.json.JsonSlurper().parse(rootProject.file('../src/data/extended-meta.json'))
-        def compressed = new File(pageDirectory, 'dictionaries/extended.json.gz').bytes
-        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(compressed).encodeHex().toString()
-        if (metadata.sha256 != digest) throw new GradleException('Dictionary checksum mismatch. Rebuild the web distribution.')
+        if (!dictionaryFile.isFile() || !voicePack.isFile()) throw new GradleException('Missing compressed Android assets.')
     }
 }
 preBuild.dependsOn prepareKeyboardAssets

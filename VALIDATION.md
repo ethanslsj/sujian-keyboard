@@ -1,4 +1,24 @@
-# 素键 2.2.0 验证记录
+# 素键 2.3.0 验证记录
+
+2026-12-14 在 Windows、JDK 17、Node.js 26、Android 15 API 35 x86_64 模拟器完成 2.3.0 验收。正式 APK 使用与 2.2.0 一致的发布证书，通用版从 2.2.0 覆盖升级时保留了系统输入法选择和 `teh` 的英文拼写学习记录。安卓专用词库 526,489 条词和 317,361 组索引逐项与网页原始词库比较。语音包 14 个文件、共 68,292,271 字节全部还原后逐字节相同，SHA-256 与原始模型内容一致。
+
+| 检查 | 结果 | 覆盖范围 |
+| --- | --- | --- |
+| 引擎与编辑操作 | 20/20 | 整句、逐键混拼、专业词、学习、纠错、数学编辑和扩展词库切换。 |
+| 压缩后的扩展词库 | 全量通过 | 逐项核对编码、汉字、音节分割、词频、索引候选和排序。另用 `xxkjian` 等输入对比两种格式下的候选结果。 |
+| 压缩后的 Vosk 模型 | 全量通过 | 两个 FST、声学模型、说话人向量提取器和配置等文件逐字节还原并计算 SHA-256。调试版模拟器离线识别合成语音“今天天气很好”，并测试中断解压恢复。 |
+| APK 版本与签名 | 5/5 通过 | 一个通用 APK 和四个架构 APK 均包含目标设备 ABI、版本码正确、签名与 2.2.0 相同，无联网权限。 |
+| 模拟器覆盖安装 | 通过 | 从签名 2.2.0 覆盖安装签名 2.3.0，保留输入法选择和已有拼写学习。重新打开键盘后，确认学习记录和扩展词库均可用。 |
+| APK 体积 | 44.75–54.70 MiB | 通用版比 2.2.0 小 17.4%，单架构版小约 31.9–32.5%。扩展词库为 3.65 MiB，Vosk 包为 35.6 MiB。 |
+| 网页界面 | 24/24 | 输入、数学键盘、数理常驻运算符、剪贴板、听写、桌面和窄屏布局。 |
+| 独立边界测试 | 47/47 | 输入、词库损坏与恢复、存储和隐私、MathML/LaTeX 模板、指针手势与窄屏布局。 |
+| 连续输入压力测试 | 20/20 轮 | 每轮连续输入 205 个字母并提交。 |
+| Android 剪贴板 | 18/18 | 系统选区复制、固定、Unicode 公式粘贴、撤销、敏感字段过滤、无痕暂停、清空和重新启用。 |
+| Android 跨应用输入 | 27/27 | 拼音、专业词、搜索、选区、口令框、数理符号、分式和英文。 |
+
+两组 Android 操作测试使用最终签名通用版和独立原生编辑器。一次覆盖升级后立即唤起键盘时，系统等待输入法超时，再点输入框即恢复。未观察到应用崩溃。ARM 实体手机仍待验证。各版本的大小与下载地址见[发布说明](release-notes-2.3.0.md)，本地构建生成 `build/release/SHA256SUMS-2.3.0.txt`。
+
+## 2.2.0 验证记录
 
 2026-12-14 的本地验收使用 Windows、JDK 17、Node.js 26、Chromium 和 Android 15 API 35 模拟器。将 2.2.0 正式 APK 覆盖安装到 2.1.0 后，首次安装时间、已选输入法和之前学习的英文拼写均保留。跨应用测试使用单独的原生编辑器。语音测试使用合成普通话和模拟的接近传感器，尚未在实体手机上测试真人说话、环境噪声或不同厂商传感器的表现。
 
@@ -70,7 +90,7 @@ npm run test:ui
 
 ```sh
 ./android/gradlew -p android -PwithTestEditor :app:assembleDebug :testeditor:assembleDebug
-adb -s emulator-5570 install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb -s emulator-5570 install -r android/app/build/outputs/apk/debug/app-universal-debug.apk
 adb -s emulator-5570 install -r tests/android/editor/build/outputs/apk/debug/testeditor-debug.apk
 adb -s emulator-5570 shell ime enable io.github.ethanslsj.sujian.debug/io.github.ethanslsj.sujian.KeyboardService
 adb -s emulator-5570 shell ime set io.github.ethanslsj.sujian.debug/io.github.ethanslsj.sujian.KeyboardService
@@ -79,6 +99,8 @@ python tests/android/smoke.py
 
 验证正式版时改用发行 APK 和 `io.github.ethanslsj.sujian/.KeyboardService`。脚本只在 `emulator-` 序列号上工作。它会点击屏幕并读取独立编辑器的文本、动作和选区结果，依赖上述模拟器尺寸。最后一个场景会记住测试拼写 `teh`。若旧版已记住该拼写，可先设置 `$env:SUJIAN_TEST_TYPO='thw'` 再运行脚本。
 
+在专用模拟器完成升级和学习验证后，可用 `python tests/android/clipboard.py` 测试正式版剪贴板。脚本会清空模拟器内素键正式版的应用数据，再重新启用输入法。上述两项测试均可用 `SUJIAN_KEY_DELAY=0.09` 设置按键间隔，单位为秒。
+
 ## 复现离线语音测试
 
 在有中文语音包和 `System.Speech` 的 Windows 上，用 PowerShell 在仓库根目录生成合成语音并安装调试版与测试包。`SpeechProbe` 使用独立临时目录模拟上次解压中断，重新加载模型并识别 16 kHz 单声道 PCM。
@@ -86,7 +108,7 @@ python tests/android/smoke.py
 ```powershell
 .\tests\android\voice-sample.ps1
 .\android\gradlew.bat -p android :app:assembleDebug :app:assembleDebugAndroidTest
-adb -s emulator-5570 install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb -s emulator-5570 install -r android/app/build/outputs/apk/debug/app-universal-debug.apk
 adb -s emulator-5570 install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb -s emulator-5570 shell am instrument -w io.github.ethanslsj.sujian.debug.test/io.github.ethanslsj.sujian.SpeechProbe
 ```

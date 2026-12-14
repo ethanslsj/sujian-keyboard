@@ -12,6 +12,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import org.json.JSONObject;
+import org.brotli.dec.BrotliInputStream;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -25,7 +26,7 @@ final class LocalPage {
             case "mark.svg" -> "image/svg+xml";
             case "sujian.webmanifest" -> "application/manifest+json";
             case "sujian-192.png", "sujian-512.png" -> "image/png";
-            case "dictionaries/extended.json.gz" -> "application/gzip";
+            case "dictionaries/extended.pack" -> "application/octet-stream";
             default -> null;
         };
     }
@@ -89,8 +90,9 @@ final class LocalPage {
                     String mime = mimeType(name);
                     if (mime != null) {
                         try {
-                            String asset = name.equals("dictionaries/extended.json.gz") ? "dictionaries/extended.pack" : name;
-                            return new WebResourceResponse(mime, name.endsWith(".html") ? "UTF-8" : null, context.getAssets().open(asset));
+                            java.io.InputStream body = context.getAssets().open(name);
+                            if (name.endsWith(".pack")) body = new BrotliInputStream(body);
+                            return new WebResourceResponse(mime, name.endsWith(".html") ? "UTF-8" : null, body);
                         } catch (IOException ignored) { }
                     }
                 }

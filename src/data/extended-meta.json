@@ -3,6 +3,8 @@
   "count": 526489,
   "bytes": 9431910,
   "sha256": "f46deeed8955ca43b0a21b9e2e9e56661ac0ccfe517aab23071379278906175a",
+  "packedBytes": 7561717,
+  "packedSha256": "7ac09caef8d026f326dfdbd0216272ef12224533c005aac0e67d5d1f45d6ae0b",
   "source": "https://github.com/iDvel/rime-ice",
   "license": "GPL-3.0",
   "built": "2026-12-13"

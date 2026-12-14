@@ -23,16 +23,30 @@ try {
     $metadata = Get-Content "$apkDir/output-metadata.json" -Raw | ConvertFrom-Json
     $version = $metadata.elements[0].versionName
     if ($version -ne (Get-Content 'package.json' -Raw | ConvertFrom-Json).version) { throw 'Web and Android versions differ.' }
-    $apk = "$apkDir/app-release.apk"
-    & $signer verify --verbose --print-certs $apk
-    if ($LASTEXITCODE -ne 0) { throw 'The release APK signature was not verified.' }
-    $fileName = "Sujian-$version.apk"
+    $platforms = @('universal', 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64')
+    $baseCode = ($metadata.elements | Where-Object { $_.type -eq 'UNIVERSAL' }).versionCode
+    if ($metadata.elements.Count -ne $platforms.Count -or $baseCode -le 20200 -or $baseCode % 10 -ne 0) { throw 'Invalid release APK set.' }
     $target = Join-Path $root 'build/release'
     $null = New-Item -ItemType Directory -Path $target -Force
-    Copy-Item -LiteralPath $apk -Destination (Join-Path $target $fileName)
-    $digest = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$digest  $fileName" | Set-Content -LiteralPath (Join-Path $target 'SHA256SUMS.txt') -Encoding ascii
-    Write-Output "Signed APK and SHA256SUMS.txt in $target"
+    $checksums = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($element in $metadata.elements) {
+        $sourceApk = Join-Path $apkDir $element.outputFile
+        $abi = $element.filters | Where-Object { $_.filterType -eq 'ABI' } | Select-Object -First 1 -ExpandProperty value
+        if (!$abi) { $abi = 'universal' }
+        $offset = [array]::IndexOf($platforms, $abi)
+        if ($offset -lt 0 -or !$seen.Add($abi) -or $element.versionName -ne $version -or $element.versionCode -ne ($baseCode + $offset)) { throw "Unexpected APK metadata for $abi" }
+        $fileName = "Sujian-$version-$abi.apk"
+        $verification = & $signer verify --verbose --print-certs $sourceApk 2>&1
+        if ($LASTEXITCODE -ne 0 -or ($verification -join "`n") -notmatch 'd7cd8c525a19dc974ec34b626c529c70aae7ee9ec4093b582fb12cc25b876fe3') { throw "APK signature does not match the established release certificate: $($element.outputFile)" }
+        Copy-Item -LiteralPath $sourceApk -Destination (Join-Path $target $fileName)
+        $digest = (Get-FileHash -LiteralPath $sourceApk -Algorithm SHA256).Hash.ToLowerInvariant()
+        $checksums.Add("$digest  $fileName")
+        Write-Output "Verified $fileName"
+    }
+    $checksumFile = "SHA256SUMS-$version.txt"
+    $checksums | Set-Content -LiteralPath (Join-Path $target $checksumFile) -Encoding ascii
+    Write-Output "Signed APKs and $checksumFile in $target"
 } finally {
     Remove-Item Env:SUJIAN_STORE_PASSWORD -ErrorAction SilentlyContinue
     Remove-Item Env:SUJIAN_KEYSTORE -ErrorAction SilentlyContinue

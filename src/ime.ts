@@ -7,6 +7,7 @@ import { isEnglish, variations } from './spelling'
 import { codeFor, type PersonalWord } from './preferences'
 import { PINYIN_DICT, ZH_NEXT_WORDS } from './legacy/pinyinDict'
 import { SortedRows } from './lexicon'
+import type { readPacked } from './packed'
 
 export interface Candidate {
   text: string
@@ -42,11 +43,19 @@ const commonPairs = new Map<string, Set<string>>(pairs.map(([key, words]) => [ke
 const baseWeight = Math.log(95_200_000)
 let extraRows = new SortedRows('')
 let extraHints = new SortedRows('')
+let packed: ReturnType<typeof readPacked> | undefined
 const extraCache = new Map<number, Word>()
 
-export function installExtension(dictionary: string, hints: string) {
-  extraRows = new SortedRows(dictionary)
-  extraHints = new SortedRows(hints)
+export function installExtension(dictionary: string | ReturnType<typeof readPacked>, hints = '') {
+  if (typeof dictionary === 'string') {
+    extraRows = new SortedRows(dictionary)
+    extraHints = new SortedRows(hints)
+    packed = undefined
+  } else {
+    packed = dictionary
+    extraRows = dictionary.rows
+    extraHints = dictionary.hints
+  }
   extraCache.clear()
   exactCache.clear()
   missing.clear()
@@ -63,15 +72,17 @@ function boundedSet<K, V>(map: Map<K, V>, key: K, value: V, limit = 6000) {
 function extraDecode(i: number): Word {
   const cached = extraCache.get(i)
   if (cached) return cached
-  const [code, text, count, lengths = ''] = extraRows.row(i).split(' ')
-  const word = { code, text, lengths, weight: Math.log(parseInt(count, 36) + 1) }
+  const word = packed ? packed.word(i) : decodeRow(extraRows, i)
   boundedSet(extraCache, i, word)
   return word
 }
 
 function extraHint(tag: string) {
-  const row = extraHints.row(extraHints.find(tag + ' '))
-  return row?.startsWith(tag + ' ') ? row.split(' ').slice(1).map(n => extraDecode(parseInt(n, 36))) : []
+  const key = tag + ' '
+  const index = extraHints.find(key)
+  if (!extraHints.starts(index, key)) return []
+  if (packed) return Array.from(packed.ids(index), extraDecode)
+  return extraHints.row(index).split(' ').slice(1).map(n => extraDecode(parseInt(n, 36)))
 }
 
 export function predictNext(before: string): string[] {
@@ -141,11 +152,15 @@ export const coreWordCount = entries.length + [...full].reduce((count, [code, wo
   return count + words.filter(word => !duplicates.has(word.text)).length
 }, 0)
 
+function decodeRow(rows: SortedRows, i: number) {
+  const [code, text, frequency, lengths = ''] = rows.row(i).split(' ')
+  return { code, text, lengths, weight: Math.log(parseInt(frequency, 36) + 1) }
+}
+
 function decode(i: number) {
   const cached = wordCache.get(i)
   if (cached) return cached
-  const [code, text, frequency, lengths = ''] = entries.row(i).split(' ')
-  const word = { code, text, lengths, weight: Math.log(parseInt(frequency, 36) + 1) }
+  const word = decodeRow(entries, i)
   boundedSet(wordCache, i, word)
   return word
 }
