@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Globe, LockKeyhole, Mic, Settings, ShieldCheck, ShieldOff } from 'lucide-react'
 import { send, type Session, type VoiceState } from './android'
 import { usePreferences } from './preferences'
@@ -6,7 +6,6 @@ import { loadExtension, useExtension } from './extension'
 import { useKeyboard } from './useKeyboard'
 import Keyboard from './Keyboard'
 import { ClipboardButton, ClipboardSheet, useClipboard } from './Clipboard'
-import { useMemo } from 'react'
 import { scienceTerms } from './ime'
 
 function Board({ session }: { session: Session }) {
@@ -23,16 +22,19 @@ function Board({ session }: { session: Session }) {
   const loaded = extension.phase === 'ready'
   const [voice, setVoice] = useState<VoiceState | null>(null)
   const [voiceChoice, setVoiceChoice] = useState('')
-  const voiceAllowed = session.voiceEligible && !privateMode && !clips.open && !doc.py && layout === 'letters' && (language === 'zh' || settings.systemSpeech)
+  const showMic = session.voiceEligible && !privateMode && !clips.open && !doc.py && layout === 'letters'
+  const voiceAllowed = showMic && (language === 'zh' || settings.systemSpeech)
+  const [offerSystem, setOfferSystem] = useState(false)
+  const startWhenEnabled = useRef(false)
   const speechBias = useMemo(() => {
-    if (!settings.systemSpeech || language !== 'zh') return []
+    if (!voiceAllowed || !settings.systemSpeech || language !== 'zh') return []
     const context = doc.text.slice(Math.max(0, doc.start - 32), doc.start)
-    const subject = session.context || (/物理|力学|电磁|热学|量子|波动|能量|速度|电路/.test(context) ? '物理'
+    const subject = /物理|力学|电磁|热学|量子|波动|能量|速度|电路/.test(context) ? '物理'
       : /代数|矩阵|线性|向量|空间|映射|特征/.test(context) ? '高等代数'
-      : /数学|微积分|导数|积分|级数|极限/.test(context) ? '微积分' : '')
+      : /数学|微积分|导数|积分|级数|极限/.test(context) ? '微积分' : session.context
     if (!subject) return []
     return [...new Set(scienceTerms.filter(term => term.subject === subject).slice(0, 48).map(term => term.text))]
-  }, [doc.text, doc.start, language, settings.systemSpeech, session.context])
+  }, [doc.text, doc.start, language, settings.systemSpeech, session.context, voiceAllowed])
   useLayoutEffect(() => {
     window.sujianVoice = state => {
       if (state.id === session.id) {
@@ -42,9 +44,30 @@ function Board({ session }: { session: Session }) {
       }
     }
     send('voiceConfig', session.id, { enabled: voiceAllowed, system: settings.systemSpeech, language: language === 'en' ? 'en-US' : 'zh-CN', bias: speechBias })
+    if (startWhenEnabled.current) {
+      startWhenEnabled.current = false
+      if (voiceAllowed && settings.systemSpeech && language === 'en') send('voiceStart', session.id)
+    }
+    if (!showMic || voiceAllowed) setOfferSystem(false)
     if (!voiceAllowed) setVoice(null)
     return () => { delete window.sujianVoice }
-  }, [session, voiceAllowed, settings.systemSpeech, language, speechBias])
+  }, [session, showMic, voiceAllowed, settings.systemSpeech, language, speechBias])
+  if (offerSystem && showMic && !voiceAllowed) {
+    return <div className={`app sujian ime${settings.dark ? ' dark' : ''}`}>
+      <div className="keyboard-tools">
+        <button className="format-switch" onClick={() => setOfferSystem(false)}>取消</button>
+        <span className="voice-title"><Mic size={16}/>英文听写</span>
+        <button aria-label="隐藏键盘" onClick={() => send('hide', session.id)}><ChevronDown size={19}/></button>
+      </div>
+      <section className="voice-sheet">
+        <div className="voice-text">英文听写需要系统语音服务。开启后，中英文都会优先使用系统识别，服务可能联网处理语音。</div>
+        <div className="voice-actions"><button onClick={() => {
+          startWhenEnabled.current = true
+          preferences.setSettings(old => ({ ...old, systemSpeech: true }))
+        }}>开启并听写</button></div>
+      </section>
+    </div>
+  }
   if (voice && voiceAllowed) {
     const title = {idle: '', preparing: voice.engine === 'offline' ? '正在加载离线语音包…' : '正在准备系统语音…', listening: '正在听', finishing: '正在识别…', review: '确认听写', error: '听写未完成', permission: '开启语音听写'}[voice.phase]
     const cancel = () => { setVoice(null); setVoiceChoice(''); send('voiceCancel', session.id) }
@@ -55,7 +78,7 @@ function Board({ session }: { session: Session }) {
         <button aria-label="隐藏键盘" onClick={() => send('hide', session.id)}><ChevronDown size={19}/></button>
       </div>
       <section className="voice-sheet">
-        <div className="voice-text" role="status">{voice.text || (voice.phase === 'listening' ? `请说${language === 'zh' ? '普通话' : '英语'}，停顿后会自动结束` : voice.engine === 'system' ? '系统语音服务可能通过网络处理声音' : '语音只在本机处理')}</div>
+        <div className="voice-text" role="status">{(voice.phase === 'review' && voiceChoice) || voice.text || (voice.phase === 'listening' ? `请说${language === 'zh' ? '普通话' : '英语'}，停顿后会自动结束` : voice.engine === 'system' ? '系统语音服务可能通过网络处理声音' : '语音只在本机处理')}</div>
         {voice.phase === 'review' && (voice.candidates?.length || 0) > 1 && <div className="voice-candidates" aria-label="听写候选">{voice.candidates!.map(candidate => <button key={candidate} aria-pressed={voiceChoice === candidate} onClick={() => setVoiceChoice(candidate)}>{candidate}</button>)}</div>}
         <div className="voice-actions">
           {voice.phase === 'permission' && <button onClick={() => send('settings', session.id, { microphone: true })}>申请麦克风权限</button>}
@@ -71,9 +94,9 @@ function Board({ session }: { session: Session }) {
       <button aria-label="切换输入法" onClick={() => send('picker', session.id)}><Globe size={17}/></button>
       {session.secret && <LockKeyhole size={14}/>}
       <span className={`keyboard-state${doc.py ? ' typing' : ''}`}>{doc.py || state}{!doc.py && !privateMode && loaded && language === 'zh' && layout === 'letters' ? '  ·  扩展' : ''}</span>
-      {voiceAllowed && <button aria-label="语音听写" onClick={() => send('voiceStart', session.id)}><Mic size={17}/></button>}
+      {showMic && <button aria-label="语音听写" onClick={() => voiceAllowed ? send('voiceStart', session.id) : setOfferSystem(true)}><Mic size={17}/></button>}
       {doc.text.includes('□') && <button className="format-switch" onClick={() => input.press('nextSlot')}>下一格</button>}
-      {layout === 'math' && <button className="format-switch" aria-label="切换数学输出格式" onClick={() => preferences.setSettings(old => ({ ...old, latex: !old.latex }))}>{settings.latex ? 'LaTeX' : '符号'} ⇄</button>}
+      {layout === 'math' && <button className="format-switch" aria-label="切换数学输出格式" onClick={() => { if (settings.latex) input.leaveMath(); preferences.setSettings(old => ({ ...old, latex: !old.latex })) }}>{settings.latex ? 'LaTeX' : '符号'} ⇄</button>}
       <ClipboardButton clips={clips} />
       {!session.privateField && !session.numeric && <button aria-pressed={temporary} aria-label={temporary ? '恢复个人词库' : '本次不学习'} onClick={() => setTemporary(!temporary)}>{temporary ? <ShieldOff size={17} color="var(--accent)"/> : <ShieldCheck size={17}/>}</button>}
       {!session.secret && <button aria-label="键盘设置" onClick={() => send('settings', session.id)}><Settings size={16}/></button>}

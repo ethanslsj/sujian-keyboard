@@ -45,7 +45,7 @@ function BreathInput() {
     return () => { delete window.sujianVoiceOptions }
   }, [])
   return <>
-    <h3>离线听写</h3>
+    <h3>语音听写</h3>
     <button role="switch" className="setting-row" aria-label="气息输入" aria-checked={status.automatic} disabled={!status.sensor}
       onClick={() => status.automatic ? send('voiceDisable') : send('voicePermission', undefined, { automatic: true })}>
       <span>气息输入<small>{status.sensor ? '靠近听筒开始听写，移开后检查文字并确认。' : '此设备没有接近传感器，可点麦克风手动听写。'}</small></span><span className="switch" />
@@ -247,6 +247,7 @@ export default function Panels({ panel, setPanel, preferences, input, notify }: 
           {preferences.temporary && <p className="panel-note">本地存储不可用，设置和词库仅在本次页面内有效。</p>}
           {panel === 'settings' && <>
             {android && <BreathInput />}
+            {android && toggle('systemSpeech', '优先使用系统语音识别', '支持中英文与语境提示；系统服务可能通过网络处理语音')}
             <h3>按键反馈</h3>
             {toggle('haptics', '触感反馈', '在支持振动的设备上生效')}
             {toggle('sound', '按键音')}
@@ -256,7 +257,6 @@ export default function Panels({ panel, setPanel, preferences, input, notify }: 
             {toggle('fuzzy', '模糊拼音', '补充平翘舌、n / l、in / ing 和 en / eng 的近音词')}
             {toggle('doubleSpace', '双击空格输入句号')}
             {toggle('latex', '默认输出 LaTeX', '关闭时使用可直接复制的数学符号')}
-            {android && toggle('systemSpeech', '优先使用系统语音识别', '支持中英文与语境提示；系统服务可能通过网络处理语音')}
             {link('dictionary', <BookOpen />)}
             {link('privacy', <ShieldCheck />)}
             {link('guide', <CircleHelp />)}

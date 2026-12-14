@@ -111,7 +111,11 @@ public final class TestEditor extends Activity {
         status = new TextView(this);
         status.setText("IME cross-application tests · clipboard-ts-" + clipTimestamp);
         root.addView(status, -1, dp(28));
-        query = field("query", InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH);
+        int queryType = InputType.TYPE_CLASS_TEXT;
+        if (getIntent().getBooleanExtra("sujian.browser", false)) {
+            queryType |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_URI;
+        }
+        query = field("query", queryType, EditorInfo.IME_ACTION_SEARCH);
         field("email", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, EditorInfo.IME_ACTION_NEXT);
         field("private", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, EditorInfo.IME_ACTION_DONE);
         field("amount", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED | InputType.TYPE_NUMBER_FLAG_DECIMAL, EditorInfo.IME_ACTION_DONE);

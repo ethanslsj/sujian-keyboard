@@ -199,7 +199,7 @@
 .ime .voice-sheet { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 12px 22px 16px; gap: 10px; }
 .ime .voice-text { flex: 1; align-content: center; overflow-y: auto; text-align: center; font-size: clamp(16px, 6vh, 21px); line-height: 1.6; overflow-wrap: anywhere; }
 .ime .voice-actions { display: flex; justify-content: center; gap: 12px; }
-.ime .voice-candidates { display: flex; justify-content: center; gap: 8px; overflow-x: auto; }
+.ime .voice-candidates { display: flex; justify-content: safe center; flex-shrink: 0; gap: 8px; overflow-x: auto; padding: 2px; }
 .ime .voice-candidates button { flex: 0 0 auto; padding: 6px 10px; border-radius: 8px; background: var(--soft); }
 .ime .voice-candidates button[aria-pressed="true"] { color: var(--accent); outline: 1px solid var(--accent); }
 .ime .voice-actions button { border-radius: 12px; font-size: 15px; color: var(--accent); background: var(--soft); padding: 11px 22px; }

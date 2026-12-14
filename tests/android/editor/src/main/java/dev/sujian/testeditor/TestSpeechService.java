@@ -1,6 +1,8 @@
 package dev.sujian.testeditor;
 
 import android.content.Intent;
+import android.content.ContextParams;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -46,6 +48,12 @@ public class TestSpeechService extends RecognitionService {
 
     @Override
     protected void onStartListening(Intent intent, Callback callback) {
+        // Register the caller's attribution chain like a service using AudioRecord.
+        // This fixture emits synthetic results only and never opens the mic.
+        if (Build.VERSION.SDK_INT >= 31) {
+            createContext(new ContextParams.Builder()
+                .setNextAttributionSource(callback.getCallingAttributionSource()).build());
+        }
         if (session != null && !session.finished) {
             cancelTimers(session);
             try { session.callback.error(SpeechRecognizer.ERROR_RECOGNIZER_BUSY); } catch (RemoteException ignored) {}
@@ -59,10 +67,10 @@ public class TestSpeechService extends RecognitionService {
             ? new Session(callback, new String[] { "hello world", "hello word" }, "hello")
             : new Session(callback, new String[] { "线性空见", "线性空间" }, "线性空");
         session = s;
-        try { callback.beginningOfSpeech(); } catch (RemoteException ignored) {}
+        try { callback.readyForSpeech(new Bundle()); callback.beginningOfSpeech(); } catch (RemoteException ignored) {}
         s.partialTask = () -> {
             if (s.finished) return;
-            try { callback.partialResults(results(new String[] { s.partial }, false)); } catch (RemoteException ignored) {}
+            try { callback.partialResults(results(new String[] { s.partial }, false)); Log.i(TAG, "partial"); } catch (RemoteException ignored) {}
             s.finalTask = () -> finish(s);
             main.postDelayed(s.finalTask, FINAL_GAP_MS);
         };
@@ -101,6 +109,7 @@ public class TestSpeechService extends RecognitionService {
         try {
             s.callback.endOfSpeech();
             s.callback.results(results(s.candidates, true));
+            Log.i(TAG, "final count=" + s.candidates.length);
         } catch (RemoteException ignored) {}
         if (session == s) session = null;
     }

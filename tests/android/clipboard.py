@@ -26,14 +26,14 @@ def prepare(value):
 
 def prepare_paste():
     # Restore a full selection and show the IME without a touch collapsing it.
-    tap(500, 275)
+    s.focus('query')
     time.sleep(.2)
     s.shell('am', 'start', '-W', '-n', 'dev.sujian.testeditor/.TestEditor', '--ez', 'sujian.preparePaste', 'true')
     time.sleep(.3)
 
 
 def show_ime():
-    tap(500, 275)
+    s.focus('query')
     time.sleep(.2)
     s.shell('am', 'start', '-W', '-n', 'dev.sujian.testeditor/.TestEditor', '--ez', 'sujian.showIme', 'true')
     time.sleep(.3)
@@ -77,7 +77,7 @@ def back():
 def select_demo():
     s.shell('am', 'start', '-W', '-n', 'dev.sujian.testeditor/.TestEditor', '--ez', 'sujian.prepareSelection', 'true')
     time.sleep(.2)
-    tap(500, 275)  # Reopen the keyboard after the programmatic text change.
+    s.focus('query')  # Reopen the keyboard after the programmatic text change.
     s.shell('am', 'start', '-W', '-n', 'dev.sujian.testeditor/.TestEditor', '--ez', 'sujian.restoreSelection', 'true')
     time.sleep(.3)
 

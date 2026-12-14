@@ -136,38 +136,45 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
     }
 
     private void startSystem(Capture current) {
-        if (!android.speech.SpeechRecognizer.isRecognitionAvailable(context)) {
-            fallbackOrFail(current);
-            return;
-        }
         try {
-            if (Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            // A device recognizer may have only one language pack. Let the user's
+            // default service choose its engine for the requested language.
+            if (android.speech.SpeechRecognizer.isRecognitionAvailable(context)) {
+                recognizer = android.speech.SpeechRecognizer.createSpeechRecognizer(context);
+            } else if (Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
                 recognizer = android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(context);
-            } else recognizer = android.speech.SpeechRecognizer.createSpeechRecognizer(context);
+            } else {
+                fallbackOrFail(current);
+                return;
+            }
+            final android.speech.SpeechRecognizer source = recognizer;
             recognizer.setRecognitionListener(new android.speech.RecognitionListener() {
-                @Override public void onReadyForSpeech(android.os.Bundle params) { deliver(current, "listening", ""); }
+                @Override public void onReadyForSpeech(android.os.Bundle params) { if (source == recognizer) deliver(current, "listening", ""); }
                 @Override public void onBeginningOfSpeech() { }
                 @Override public void onRmsChanged(float rmsdB) { }
                 @Override public void onBufferReceived(byte[] buffer) { }
-                @Override public void onEndOfSpeech() { deliver(current, "finishing", ""); }
+                @Override public void onEndOfSpeech() { if (source == recognizer) deliver(current, "finishing", ""); }
                 @Override public void onError(int error) {
-                    if (active != current) return;
+                    if (active != current || source != recognizer) return;
                     destroyRecognizer();
-                    if (current.stop) deliver(current, "error", "听写已结束，请重试");
+                    if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                        deliver(current, "error", "没有听清，请再说一次");
+                    else if (current.stop) deliver(current, "error", "听写已结束，请重试");
                     else fallbackOrFail(current);
                 }
                 @Override public void onResults(android.os.Bundle results) {
-                    if (active != current) return;
+                    if (active != current || source != recognizer) return;
                     ArrayList<String> matches = results == null ? null : results.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
-                    rank(matches, current.bias);
-                    ArrayList<String> candidates = matches == null ? new ArrayList<>() : distinct(matches);
-                    String text = candidates.isEmpty() ? "" : candidates.get(0);
+                    ArrayList<String> candidates = distinct(matches);
+                    rank(candidates, current.bias);
                     destroyRecognizer();
-                    deliver(current, text.isEmpty() ? "error" : "review", text, candidates);
+                    if (candidates.isEmpty()) deliver(current, "error", "没有听清，请再说一次");
+                    else deliver(current, "review", candidates.get(0), candidates);
                 }
                 @Override public void onPartialResults(android.os.Bundle partial) {
+                    if (active != current || source != recognizer) return;
                     ArrayList<String> matches = partial == null ? null : partial.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (matches != null && !matches.isEmpty()) deliver(current, "listening", matches.get(0));
+                    if (matches != null && !matches.isEmpty() && matches.get(0) != null) deliver(current, "listening", matches.get(0));
                 }
                 @Override public void onEvent(int eventType, android.os.Bundle params) { }
             });
@@ -179,7 +186,7 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
             if (Build.VERSION.SDK_INT >= 33 && !current.bias.isEmpty()) {
                 request.putStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_BIASING_STRINGS, current.bias);
             }
-            main.postDelayed(() -> { if (active == current && !current.stop) main.postDelayed(timeout, 45000); }, 0);
+            main.postDelayed(timeout, 45000);
             recognizer.startListening(request);
         } catch (RuntimeException | LinkageError unavailable) {
             destroyRecognizer();
@@ -189,6 +196,7 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
 
     private void fallbackOrFail(Capture current) {
         if (active != current) return;
+        main.removeCallbacks(timeout);
         if (current.language.equals("zh-CN")) {
             current.system = false;
             listener.show("preparing", "系统识别不可用，切换到本机普通话识别", "offline", null);
@@ -198,22 +206,14 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
 
     private void destroyRecognizer() {
         if (recognizer == null) return;
-        try { recognizer.cancel(); } catch (RuntimeException ignored) { }
-        try { recognizer.destroy(); } catch (RuntimeException ignored) { }
+        android.speech.SpeechRecognizer old = recognizer;
         recognizer = null;
+        try { old.cancel(); } catch (RuntimeException ignored) { }
+        try { old.destroy(); } catch (RuntimeException ignored) { }
     }
 
     private void deliver(Capture current, String phase, String text) {
-        main.post(() -> {
-            if (active != current || !allowed) return;
-            if (phase.equals("review") || phase.equals("error")) {
-                active = null;
-                preview = true;
-                main.removeCallbacks(timeout);
-                main.postDelayed(unload, 90000);
-            } else if (current.stop) return;
-            listener.show(phase, text, current.system ? "system" : "offline", null);
-        });
+        deliver(current, phase, text, null);
     }
 
     private void deliver(Capture current, String phase, String text, ArrayList<String> candidates) {
@@ -307,15 +307,17 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
     void finish() {
         if (active == null || active.stop) return;
         active.stop = true;
+        listener.show("finishing", "", active.system ? "system" : "offline", null);
         if (recognizer != null) {
             Capture current = active;
+            main.removeCallbacks(timeout);
+            main.postDelayed(timeout, 8000);
             try { recognizer.stopListening(); } catch (RuntimeException unavailable) {
                 destroyRecognizer();
                 deliver(current, "error", "系统语音服务未完成本次听写");
             }
             return;
         }
-        listener.show("finishing", "", active.system ? "system" : "offline", null);
     }
 
     void cancel() {

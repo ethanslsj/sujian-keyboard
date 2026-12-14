@@ -63,9 +63,18 @@ def number(sequence):
     time.sleep(.2)
 
 
+field_centers = {}
+
+
 def focus(name):
-    index = ['query', 'email', 'private', 'amount', 'pin', 'restricted', 'phone', 'prepare'].index(name)
-    tap(400, 275 + index * 127)
+    if not field_centers:
+        for node in ui().iter('node'):
+            key = 'prepare' if node.get('class') == 'android.widget.Button' else node.get('content-desc')
+            if key not in ('query', 'email', 'private', 'amount', 'pin', 'restricted', 'phone', 'prepare'):
+                continue
+            x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
+            field_centers[key] = ((x1+x2)//2, (y1+y2)//2)
+    tap(*field_centers[name])
     time.sleep(.5)
 
 
@@ -89,11 +98,14 @@ def status():
     return ui().find('.//node[@class="android.widget.TextView"]').attrib['text']
 
 
-def start():
-    shell('am', 'start', '-S', '-W', '-n', 'dev.sujian.testeditor/.TestEditor')
+def start(*extras):
+    shell('am', 'start', '-S', '-W', '-n', 'dev.sujian.testeditor/.TestEditor', *extras)
     time.sleep(.5)
     focus('query')
     time.sleep(1.8)
+    if 'mInputViewStarted=true' not in shell('dumpsys', 'input_method'):
+        focus('query')
+        time.sleep(1.8)
 
 
 def require_emulator():

@@ -201,10 +201,9 @@ public final class KeyboardService extends InputMethodService {
         long target = position(left, right);
         if (pendingPositions.contains(target)) {
             while (!pendingPositions.isEmpty() && pendingPositions.removeFirst() != target) { }
-            sendSession();
             return;
         }
-        if (anchor == left && focus == right) { sendSession(); return; }
+        if (anchor == left && focus == right) return;
         anchor = left;
         focus = right;
         pendingPositions.clear();

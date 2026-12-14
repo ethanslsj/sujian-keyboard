@@ -62,6 +62,7 @@ test('voice alternatives can be selected before text is committed', async ({ pag
   await page.getByRole('button',{name:'语音听写'}).click()
   await show(page, 'review', '线性空见', session.id, ['线性空见', '线性空间'])
   await page.getByRole('button',{name:'线性空间'}).click()
+  await expect(page.getByRole('status')).toHaveText('线性空间')
   await page.getByText('确认输入').click()
   expect(await edits(page)).toContainEqual(expect.objectContaining({type:'edit', text:'线性空间'}))
 })
@@ -79,14 +80,16 @@ test('voice stays off in private fields and supports English with system recogni
   await page.getByRole('button',{name:'恢复个人词库'}).click()
   await expect(mic).toBeVisible()
   await page.locator('[data-key="lang"]').click()
-  await expect(mic).toHaveCount(0)
-  await page.evaluate(() => {
-    const settings = JSON.parse(localStorage.getItem('sujian:settings') || '{}')
-    localStorage.setItem('sujian:settings', JSON.stringify({ ...settings, systemSpeech:true }))
-    window.dispatchEvent(new StorageEvent('storage', { key:'sujian:settings' }))
-  })
   await expect(mic).toBeVisible()
   await mic.click()
+  await expect(page.getByText(/可能联网/)).toBeVisible()
+  await page.getByText('取消').click()
+  expect(await page.evaluate(() => (window as any).sent.some((msg:any) => msg.type === 'voiceStart'))).toBe(false)
+  await mic.click()
+  await page.getByText('开启并听写').click()
+  expect(await page.evaluate(() => (window as any).sent.slice(-2))).toMatchObject([
+    {type:'voiceConfig', enabled:true, system:true, language:'en-US', bias:[]}, {type:'voiceStart'}
+  ])
   await show(page, 'review', 'hello world')
   await expect(page.getByRole('status')).toHaveText('hello world')
   await page.getByText('确认输入').click()
@@ -125,6 +128,10 @@ test('clipboard blocks automatic listening and stale clips cannot cross editor s
 test('browser fields with no suggestions retain keyboard tools and private fields do not', async ({ page }) => {
   const limited = {...session, id:21, noSuggestions:true}
   await switchEditor(page, limited, true)
+  await expect(page.getByRole('button',{name:'语音听写'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'剪贴板历史', exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'本次不学习'})).toBeVisible()
+  await switchEditor(page, {...limited, id:23, latin:true}, false)
   await expect(page.getByRole('button',{name:'语音听写'})).toBeVisible()
   await expect(page.getByRole('button',{name:'剪贴板历史', exact:true})).toBeVisible()
   await expect(page.getByRole('button',{name:'本次不学习'})).toBeVisible()

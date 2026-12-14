@@ -1,8 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.sujian.testeditor">
+    <!-- Android checks the recognition service as well as its caller, even for fixed results. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application android:allowBackup="false" android:label="Sujian Test Editor" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".TestEditor" android:exported="true" android:windowSoftInputMode="adjustResize" android:launchMode="singleTop" />
         <service android:name=".TestSpeechService" android:exported="true" android:label="Sujian Test Speech"
             android:permission="android.permission.BIND_RECOGNITION_SERVICE">
+            <meta-data android:name="android.speech" android:resource="@xml/recognition_service" />
             <intent-filter>
                 <action android:name="android.speech.RecognitionService" />
                 <category android:name="android.intent.category.DEFAULT" />
