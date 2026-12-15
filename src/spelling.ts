@@ -8,11 +8,7 @@ for (const { x, y, letter } of coordinates) {
 }
 
 // Smaller costs correspond to more likely slips on a staggered QWERTY keyboard.
-export function variations(raw: string, extra: string) {
-  const edits = new Map<string, number>()
-  const suggest = (s: string, cost: number) => {
-    if (s !== raw && cost < (edits.get(s) ?? Infinity)) edits.set(s, cost)
-  }
+function eachEdit(raw: string, extra: string, suggest: (word: string, cost: number) => void) {
   for (let i = 0; i < raw.length; i++) {
     const left = raw.slice(0, i)
     const right = raw.slice(i + 1)
@@ -22,6 +18,13 @@ export function variations(raw: string, extra: string) {
     suggest(left + raw[i] + raw[i] + right, 1.4)
     for (const c of extra) suggest(left + c + raw[i] + right, 1.7)
   }
+}
+
+export function variations(raw: string, extra: string) {
+  const edits = new Map<string, number>()
+  eachEdit(raw, extra, (word, cost) => {
+    if (word !== raw && cost < (edits.get(word) ?? Infinity)) edits.set(word, cost)
+  })
   return edits
 }
 
@@ -51,27 +54,52 @@ export const isEnglish = (s: string) => s.length > 2 && englishWords.has(s)
 
 export function suggestEnglish(typed: string, before: string, personal: string[]) {
   const lower = typed.toLowerCase()
-  const following = nextWords[before.toLowerCase().match(/[a-z]+\s+$/)?.[0].trim() || '']
+  const following = nextWords[before.slice(-48).toLowerCase().match(/[a-z]+\s+$/)?.[0].trim() || '']
   const next = Array.isArray(following) ? following : []
   const upper = typed[0] !== lower[0]
   const capitalize = (s: string) => upper ? s.charAt(0).toUpperCase() + s.slice(1) : s
-  const known = englishWords.has(lower) || personal.some((w) => w.toLowerCase() === lower)
-  const fix = typeof safeFixes[lower] === 'string' && !personal.includes(typed) ? capitalize(safeFixes[lower]) : ''
-  const options = new Set<string>()
-  if (fix) options.add(fix)
-  for (const s of [...personal, ...next]) if (s.toLowerCase().startsWith(lower) && s !== typed) options.add(s)
-  if (!known && lower.length > 2) {
-    const alternatives: [string, number][] = []
-    for (const [word, cost] of variations(lower, 'aeiou')) {
-      const rank = englishWords.get(word)
-      if (rank === undefined || word.length < 3) continue
-      alternatives.push([word, cost + Math.log(rank + 1) / 9 - (next.includes(word) ? 1.5 : 0)])
+  // A learned name can share a lowercase spelling with a dictionary word.
+  const options = new Map<string, string>()
+  const add = (word: string) => {
+    if (word !== lower && !options.has(word)) options.set(word, capitalize(word))
+  }
+  let familiar = false
+  for (const s of personal) {
+    const key = s.toLowerCase()
+    if (key === lower) familiar = true
+    if (options.size < 6 && key.startsWith(lower) && !options.has(key)) {
+      const display = s === key ? capitalize(s) : s
+      if (display !== typed) options.set(key, display)
     }
-    for (const [word] of alternatives.sort((a, b) => a[1] - b[1]).slice(0, 3)) options.add(capitalize(word))
   }
-  for (const word of prefixes.get(lower.slice(0, 2)) || []) {
-    if (word.startsWith(lower) && word !== lower) options.add(capitalize(word))
-    if (options.size >= 6) break
+  const known = englishWords.has(lower) || familiar
+  const fix = typeof safeFixes[lower] === 'string' && !familiar && /^[A-Za-z][a-z]+$/.test(typed) ? capitalize(safeFixes[lower]) : ''
+  for (const s of next) if (s.startsWith(lower)) add(s)
+  const continuations = prefixes.get(lower.slice(0, 2)) || []
+  // Give common completions such as 'morning' for 'morn' priority over edits.
+  // Keep room for corrections when a typo also starts a rarer word.
+  const matches: string[] = []
+  for (const word of continuations) {
+    if (word !== lower && word.startsWith(lower)) matches.push(word)
+    if (matches.length === 6) break
   }
-  return { options: [...options].filter((s) => s !== typed), fix }
+  if (!known && lower.length > 2 && options.size < 6) {
+    for (const word of matches.slice(0, 2)) {
+      if (englishWords.get(word)! < common.length || word.length === lower.length + 1) add(word)
+    }
+    // Only retain dictionary hits, avoiding a Map full of rejected permutations.
+    const alternatives = new Map<string, number>()
+    eachEdit(lower, 'abcdefghijklmnopqrstuvwxyz', (word, cost) => {
+      const rank = englishWords.get(word)
+      if (rank === undefined || word.length < 3) return
+      const score = cost + Math.log(rank + 1) / 9 - (next.includes(word) ? 1.5 : 0)
+      if (score < (alternatives.get(word) ?? Infinity)) alternatives.set(word, score)
+    })
+    for (const [word] of [...alternatives].sort((a, b) => a[1] - b[1]).slice(0, 3)) add(word)
+  }
+  for (const word of matches) add(word)
+  if (fix) options.delete(fix.toLowerCase())
+  const values = [...options.values()]
+  if (fix) values.unshift(fix)
+  return { options: values.slice(0, 6), fix }
 }

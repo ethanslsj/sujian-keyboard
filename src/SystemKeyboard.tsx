@@ -4,7 +4,7 @@ import { send, type Session, type VoiceState } from './android'
 import { usePreferences } from './preferences'
 import { loadExtension, useExtension } from './extension'
 import { useKeyboard } from './useKeyboard'
-import Keyboard from './Keyboard'
+import Keyboard, { Reselect } from './Keyboard'
 import Preedit from './Preedit'
 import { ClipboardButton, ClipboardSheet, useClipboard } from './Clipboard'
 import { scienceTerms } from './ime'
@@ -16,8 +16,8 @@ function Board({ session }: { session: Session }) {
   const noLearning = session.privateField || temporary
   const settings = noLearning ? { ...preferences.settings, learning: false } : preferences.settings
   const prefs = { ...preferences, settings, words: noLearning ? [] : preferences.words }
-  const input = useKeyboard(prefs, session)
-  const clips = useClipboard(input)
+  const input = useKeyboard(prefs, temporary ? { ...session, noSuggestions: true } : session)
+  const clips = useClipboard(input, temporary)
   const { doc, layout, language } = input
   const state = session.secret ? '密码 · 不学习' : noLearning ? '本次不学习' : layout === 'emoji' ? '表情' : layout === 'math' ? '数理' : layout === 'numbers' ? '数字' : layout === 'symbols' ? '符号' : language === 'zh' ? '拼音' : 'English'
   const loaded = extension.phase === 'ready'
@@ -95,11 +95,12 @@ function Board({ session }: { session: Session }) {
       <button aria-label="切换输入法" onClick={() => send('picker', session.id)}><Globe size={17}/></button>
       {session.secret && <LockKeyhole size={14}/>}
       {doc.py ? <Preedit input={input} /> : <span className="keyboard-state">{state}{!noLearning && loaded && language === 'zh' && layout === 'letters' ? '  ·  扩展' : ''}</span>}
+      {!clips.open && <Reselect input={input} />}
       {showMic && <button aria-label="语音听写" onClick={() => voiceAllowed ? send('voiceStart', session.id) : setOfferSystem(true)}><Mic size={17}/></button>}
       {doc.text.includes('□') && <button className="format-switch" onClick={() => input.press('nextSlot')}>下一格</button>}
       {layout === 'math' && <button className="format-switch" aria-label="切换数学输出格式" onClick={() => { if (settings.latex) input.leaveMath(); preferences.setSettings(old => ({ ...old, latex: !old.latex })) }}>{settings.latex ? 'LaTeX' : '符号'} ⇄</button>}
       <ClipboardButton clips={clips} />
-      {!session.privateField && !session.numeric && <button aria-pressed={temporary} aria-label={temporary ? '恢复个人词库' : '本次不学习'} title="暂停学习和个人词库，不影响语音与剪贴板" onClick={() => setTemporary(!temporary)}>{temporary ? <ShieldOff size={17} color="var(--accent)"/> : <ShieldCheck size={17}/>}</button>}
+      {!session.privateField && !session.numeric && <button aria-pressed={temporary} aria-label={temporary ? '恢复个人词库' : '本次不学习'} title="暂停学习、个人词库、英文自动纠错和剪贴板记录" onClick={() => setTemporary(!temporary)}>{temporary ? <ShieldOff size={17} color="var(--accent)"/> : <ShieldCheck size={17}/>}</button>}
       {!session.secret && <button aria-label="键盘设置" onClick={() => send('settings', session.id)}><Settings size={16}/></button>}
       <button aria-label="隐藏键盘" onClick={() => send('hide', session.id)}><ChevronDown size={19}/></button>
     </div>

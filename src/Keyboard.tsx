@@ -1,4 +1,4 @@
-import { ArrowBigUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CornerDownLeft, Delete, Keyboard as KeyboardIcon, Smile, Space, X } from 'lucide-react'
+import { ArrowBigUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CornerDownLeft, Delete, Keyboard as KeyboardIcon, Smile, Space, Undo2, X } from 'lucide-react'
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 import { feedback, Key } from './Key'
@@ -7,6 +7,7 @@ import type { Preferences } from './preferences'
 import { scriptOf } from './text'
 import { toLatex } from './assistant'
 import type { KeyboardController } from './useKeyboard'
+import type { Candidate } from './ime'
 
 interface BoardProps { input: KeyboardController; settings: Preferences }
 
@@ -21,6 +22,15 @@ function MathSwitch({ input, settings }: BoardProps) {
   )
 }
 
+function CandidateButton({ input, settings, item }: BoardProps & { item: Candidate }) {
+  const tag = item.kind === 'correction' ? '纠错' : item.kind === 'fuzzy' ? '近音' : ''
+  return <button title={item.kind === 'correction' ? '纠错候选，退格可恢复' : undefined}
+    className={item.kind === 'literal' ? 'literal' : ''}
+    onClick={() => { feedback(settings); input.choose(item) }}>
+    {item.label || item.text}{tag && <small className="candidate-tag">{tag}</small>}
+  </button>
+}
+
 function CandidateBar({ input, settings }: BoardProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const { choices, doc, expanded } = input
@@ -28,19 +38,31 @@ function CandidateBar({ input, settings }: BoardProps) {
   return (
     <div className="candidate-bar" aria-label="候选栏">
       <MathSwitch input={input} settings={settings} />
-      {expanded ? <span className="expanded-code" dir="ltr">{doc.py}</span> : (
+      {expanded ? <div className="choice-tools">
+        {input.canFilter && (['全部', '整段', '首字'] as const).map(name => (
+          <button key={name} aria-pressed={input.filter === name} onClick={() => input.setFilter(name)}>{name}</button>
+        ))}
+        <button className="cancel-code" aria-label="取消本次输入" onClick={input.cancelPreedit}><X /></button>
+      </div> : (
         <div className="candidates" ref={scroller}>
           {doc.py ? choices.slice(0, 18).map((item) => (
-            <button key={item.text} title={item.kind === 'correction' ? '纠错候选，退格可恢复' : undefined} onClick={() => { feedback(settings); input.choose(item) }} className={item.kind === 'literal' ? 'literal' : ''}>{item.label || item.text}{item.kind === 'correction' && <small className="candidate-tag">纠错</small>}{item.kind === 'fuzzy' && <small className="candidate-tag">近音</small>}</button>
-          )) : input.predictions.length ? input.predictions.map(item => <button key={item} onClick={() => input.insert(item)}>{item}</button>) : input.english.options.map((item) => (
+            <CandidateButton key={item.text} item={item} input={input} settings={settings} />
+          )) : input.predictions.length ? input.predictions.map(item => <button key={item} onClick={() => { feedback(settings); input.insert(item) }}>{item}</button>) : input.english.options.map((item) => (
             <button key={item} onClick={() => { feedback(settings); input.chooseEnglish(item) }}>{item}</button>
           ))}
         </div>
       )}
       {doc.py ? <button className="bar-action" aria-label={expanded ? '收起候选词' : '展开候选词'} onClick={() => input.setExpanded(!expanded)}>{expanded ? <ChevronUp /> : <ChevronDown />}</button>
-        : <button className="bar-action" aria-label="关闭英文建议" onClick={() => input.setHideSuggestions(true)}><X /></button>}
+        : <button className="bar-action" aria-label={input.predictions.length ? '关闭联想词' : '关闭英文建议'} onClick={() => input.setHideSuggestions(true)}><X /></button>}
     </div>
   )
+}
+
+export function Reselect({ input }: { input: KeyboardController }) {
+  if (!input.canReselect) return null
+  return <button className="reselect" aria-label="重选上一个候选词" onClick={() => { feedback(input.settings); input.reselect() }}>
+    <Undo2 size={15} />重选
+  </button>
 }
 
 function ShiftIcon({ lock, on }: { lock?: boolean; on?: boolean }) {
@@ -170,8 +192,9 @@ export default function Keyboard({ input, settings }: BoardProps) {
       </div>}
       <div className={clsx('keybed', { 'math-bed': math })}>
         {expanded && doc.py ? (
-          <div className="all-choices" key={doc.py}>
-            {input.choices.map((item) => <button key={item.text} onClick={() => { feedback(settings); input.choose(item) }}>{item.label || item.text}</button>)}
+          <div className="all-choices" key={doc.py + input.filter}>
+            {input.choices.map(item => <CandidateButton key={item.text} item={item} {...common} />)}
+            {!input.choices.length && <button className="literal" onClick={() => input.press('enter')}>{doc.py}</button>}
           </div>
         ) : math && mathTab === '公式' ? (
           <div className="formulas">

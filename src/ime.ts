@@ -139,7 +139,7 @@ for (const hour of hours) {
 for (const [code, items] of PINYIN_DICT) {
   for (const item of items) {
     if (!/^[a-z]+$/.test(code) || /[\\$□\s]/.test(item.text)) continue
-    const word = { code, text: item.text, weight: Math.log(Math.max(20, item.freq * 4)) }
+    const word = { code, text: item.text, lengths: item.text.length === 1 ? '' : undefined, weight: Math.log(Math.max(20, item.freq * 4)) }
     index(full, code, word, 320)
     for (let i = 1; i < code.length; i++) index(prefixes, code.slice(0, i), word, 14)
   }
@@ -170,21 +170,34 @@ function lookup(key: string) {
   const cached = exactCache.get(key)
   if (cached) return cached
   const tag = key + ' '
+  const core = full.get(key)
   let i = entries.find(tag)
-  const result = [...(full.get(key) || [])]
-  while (entries.starts(i, tag)) result.push(decode(i++))
-  const ceiling = result.length ? Math.max(...result.map(w => w.weight)) - 1.2 : Infinity
   let j = extraRows.find(tag)
-  while (extraRows.starts(j, tag)) {
-    const word = extraDecode(j++)
-    // Sources use different frequency scales. Preserve the established core reading.
-    result.push({ ...word, weight: Math.min(ceiling, word.weight - 1.8) })
-  }
-  if (!result.length) {
+  const extended = extraRows.starts(j, tag)
+  if (!core && !extended && !entries.starts(i, tag)) {
     boundedSet(missing, key, true, 12000)
     return undefined
   }
-  result.sort((a,b) => b.weight - a.weight)
+  const result = core ? core.slice() : []
+  while (entries.starts(i, tag)) result.push(decode(i++))
+  if (extended) {
+    // Only overlapping sources need frequency limits. Keep jian and ji'an distinct.
+    const ceilings = result.length ? new Map<string, number>() : undefined
+    let ceiling = result.length ? -Infinity : Infinity
+    for (const word of result) {
+      const limit = word.weight - 1.2
+      ceiling = Math.max(ceiling, limit)
+      if (ceilings && word.lengths !== undefined) {
+        ceilings.set(word.lengths, Math.max(ceilings.get(word.lengths) ?? -Infinity, limit))
+      }
+    }
+    do {
+      const word = extraDecode(j++)
+      const limit = ceilings?.get(word.lengths ?? '') ?? ceiling
+      result.push({ ...word, weight: Math.min(limit, word.weight - 1.8) })
+    } while (extraRows.starts(j, tag))
+  }
+  if (result.length > 1) result.sort((a,b) => b.weight - a.weight)
   boundedSet(exactCache, key, result)
   return result
 }
@@ -241,7 +254,8 @@ function abbreviated(key: string) {
   const words = new Map<string, Word>()
   const include = (word: Word, bonus: number) => {
     if (!word.lengths || word.text.length !== key.length) return
-    const weight = word.weight + bonus
+    // Apply the shorthand preference before pruning either half of a phrase.
+    const weight = word.weight + bonus + (abbreviations[key] === word.text ? 2.1 : 0)
     if ((words.get(word.text)?.weight ?? -Infinity) < weight) words.set(word.text, { ...word, weight })
   }
   for (const word of initials.get(key) || []) include(word, 1.7)
@@ -297,7 +311,7 @@ function shortPhrases(code: string, before: string) {
         const target = paths[end] ??= []
         for (const word of abbreviated(tag)) {
           for (const path of paths[start]) {
-            const weight = rank(word, before.slice(-2) + path.text) + (word.text === abbreviations[tag] ? 2.1 : 0)
+            const weight = rank(word, before.slice(-2) + path.text)
             const score = path.score + weight - baseWeight - (start ? 1 : 0)
             target.push({text:path.text + word.text, key:path.key + word.code, score})
           }
@@ -320,8 +334,8 @@ function mixedPhrases(code: string, before: string) {
   const readings = (part: string, left: string): Reading[] => {
     if (!/[aeiouv]/.test(part)) {
       if (part.length > 2) return shortPhrases(part, left)
-      return abbreviated(part).slice(0, 4).map(word => ({text:word.text, key:word.code,
-        score:rank(word, left) - baseWeight + (abbreviations[part] === word.text ? 2.1 : 0)}))
+      return abbreviated(part).map(word => ({text:word.text, key:word.code, score:rank(word, left) - baseWeight}))
+        .sort((a, b) => b.score - a.score).slice(0, 4)
     }
     const words = [...(lookup(part)?.slice(0, 4) || []), ...mixedWords(part, part, []).slice(0, 4)]
     if (part.length >= 3) {
@@ -331,7 +345,7 @@ function mixedPhrases(code: string, before: string) {
     }
     return words.map(word => ({text:word.text, key:word.code,
       score:rank(word, left) - baseWeight - (word.text.length === 1 ? 3 : 0)
-        - (word.code.startsWith(part) ? (word.code.length - part.length) * .74 : 0)}))
+        - (word.code.startsWith(part) ? (word.code.length - part.length) * .74 : 1.5)}))
       .sort((a,b) => b.score - a.score).slice(0, 5)
   }
   for (let split = 2; split <= code.length - 2; split++) {
@@ -414,7 +428,13 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
     const weight = exact ? (manual ? 23 : 19) + strength
       : prefix ? (manual ? 12 : 10) + strength
       : text.length === 1 ? 8.5 + strength : (manual ? 12 : 10.4) + strength
-    index(learned, key, { text, code: key, weight }, 20)
+    let lengths = !manual && text.length === 1 ? '' : undefined
+    if (!manual && cuts.length && text.length > 1) {
+      const reading = lookup(key)?.find(word => word.text === text && word.lengths !== undefined)
+      if (reading) lengths = reading.lengths
+      else if (exact && key.length !== text.length && !mixedWords(raw, code, cuts).some(word => word.text === text)) continue
+    }
+    index(learned, key, { text, code: key, lengths, weight }, 20)
     if (!prefix) maxWordLength = Math.max(maxWordLength, key.length)
   }
   const find = (key: string) => {
@@ -485,7 +505,8 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
   const sorted = leading.sort((a, b) => b.code.length - a.code.length || rank(b, before) - rank(a, before))
   const exact = sorted.filter((w) => w.code.length === length)
   const english = !exact.length && knownEnglish
-  if ((cuts.length || learned.has(code)) && length >= 2 && length <= 18) {
+  const learnedOnly = learned.has(code) && exact.length > 0 && exact.every(word => learned.get(code)?.includes(word))
+  if ((learnedOnly || (cuts.length && !exact.length)) && length >= 2 && length <= 18) {
     for (const word of abbreviated(code)) {
       completions.push({key:word.code, text:word.text, score:rank(word,before) - baseWeight - 1, whole:false})
     }
@@ -493,10 +514,43 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
   if (!cuts.length && !best && !english) {
     for (const item of shortPhrases(code, before)) completions.push({ ...item, whole: item.key.startsWith(code) })
   }
-  const mixed = !english && (!exact.length || learned.has(code)) ? mixedWords(raw, code, cuts).map(word => ({
+  const mixed = !english && (!exact.length || learnedOnly) ? mixedWords(raw, code, cuts).map(word => ({
     key: word.code, text: word.text, score: rank(word, before) - baseWeight - .5, whole: false,
   })).sort((a, b) => b.score - a.score) : []
   completions.push(...mixed)
+  // An abbreviated opening can be followed by several fully spelled words.
+  // Reuse the same beam and apply separators at their original input offsets.
+  if (!best && !english && length <= 32 && /^[^aeiouv]{2}/.test(code) && (!mixed.length || mixed[0].score < -10)) {
+    for (let split = 2; split <= Math.min(4, length - 3); split++) {
+      const tag = code.slice(0, split)
+      if (!abbreviations[tag] || (/[aeiouv]/.test(code[split]) && !cuts.includes(split))) continue
+      const head = abbreviated(tag).find(word => word.text === abbreviations[tag])
+      if (!head || !/[aeiouv]/.test(code.slice(split))) continue
+      const tails: Path[][] = []
+      tails[split] = [{ text: head.text, score: rank(head, before) - baseWeight }]
+      for (let start = split; start < length; start++) {
+        if (!tails[start]) continue
+        for (let end = start + 1; end <= length; end++) {
+          const matches = lookup(code.slice(start, end))
+          if (!matches) continue
+          let valid = 0
+          for (const word of matches) {
+            if (!allowed(word, start)) continue
+            for (const prior of tails[start]) {
+              offer(tails[end] ??= [], prior.text + word.text, prior.score + rank(word, before + prior.text) - baseWeight)
+            }
+            if (++valid === 4) break
+          }
+        }
+      }
+      const sentence = tails[length]?.[0]
+      if (sentence) {
+        const key = head.code + code.slice(split)
+        // Compare the mean of the opening and the fully spelled suffix with one mixed entry.
+        completions.push({ key, text: sentence.text, score: sentence.score / 2, whole: false })
+      }
+    }
+  }
   if (!best && !english && !cuts.length && !mixed.length && !completions.some(p => p.whole)) {
     for (const path of mixedPhrases(code, before)) completions.push({...path, whole:false})
   }
@@ -629,7 +683,7 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
     for (const other of lattice[length].slice(1)) if (other.score >= best.score - 1.8) push(other.text)
   }
   if (best && mixed.length) mixed.slice(0, 3).forEach(addPrediction)
-  if (best && learned.has(code)) predictions.slice(0, 5).forEach(addPrediction)
+  if (best && learnedOnly) predictions.slice(0, 5).forEach(addPrediction)
   if (best) predictions.filter((p) => p.whole && p.text.startsWith(best.text) && p.text.length > best.text.length).slice(0, 2).forEach(addPrediction)
   const latinTerm = mixedTerms.get(code)
   if (latinTerm) push(latinTerm)

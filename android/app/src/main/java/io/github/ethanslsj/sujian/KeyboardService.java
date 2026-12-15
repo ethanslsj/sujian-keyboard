@@ -25,6 +25,7 @@ public final class KeyboardService extends InputMethodService {
     private TextView loading;
     private boolean ready, visible, secret, numeric, privateField, latin, noSuggestions, voiceEligible;
     private int generation, action, anchor, focus;
+    private int restoreAnchor = -1;
     private String numberKeys;
     private final ArrayDeque<Long> pendingPositions = new ArrayDeque<>();
     private VoiceInput voice;
@@ -82,6 +83,7 @@ public final class KeyboardService extends InputMethodService {
         clips.leave();
         generation++;
         pendingPositions.clear();
+        restoreAnchor = -1;
         anchor = Math.min(info.initialSelStart, info.initialSelEnd);
         focus = Math.max(info.initialSelStart, info.initialSelEnd);
         int category = info.inputType & InputType.TYPE_MASK_CLASS;
@@ -206,6 +208,7 @@ public final class KeyboardService extends InputMethodService {
         if (anchor == left && focus == right) return;
         anchor = left;
         focus = right;
+        restoreAnchor = -1;
         pendingPositions.clear();
         voice.cancel();
         if (visible && ready && !secret) web.evaluateJavascript("window.sujianCursor?.(" + generation + ")", null);
@@ -230,11 +233,13 @@ public final class KeyboardService extends InputMethodService {
             }
             switch (type) {
                 case "clipConfig" -> {
-                    clips.configure(clipboardEligible && request.optBoolean("allowed"), request.optBoolean("open"));
+                    clips.configure(clipboardEligible && request.optBoolean("allowed"), request.optBoolean("open"),
+                            request.optBoolean("pauseCapture"));
                     return;
                 }
                 case "clipAction" -> { if (clipboardEligible) clips.command(request); return; }
                 case "clipPaste" -> {
+                    restoreAnchor = -1;
                     if (!clipboardEligible || !request.has("key")) return;
                     String value = clips.text(request.getString("key"));
                     if (value == null) return;
@@ -274,6 +279,16 @@ public final class KeyboardService extends InputMethodService {
                 }
             }
             InputConnection connection = getCurrentInputConnection();
+            int committedAt = restoreAnchor;
+            restoreAnchor = -1;
+            if (type.equals("restore")) {
+                int serial = request.getInt("request");
+                // Moving the cursor to an identical word must invalidate the original commit.
+                boolean restored = connection != null && committedAt >= 0 && committedAt == anchor
+                        && restore(connection, request.getString("expected"), request.getString("text"));
+                web.evaluateJavascript("window.sujianRestored?.(" + generation + "," + serial + "," + restored + ")", null);
+                return;
+            }
             if (connection == null) return;
             switch (type) {
                 case "action" -> {
@@ -314,6 +329,29 @@ public final class KeyboardService extends InputMethodService {
         connection.deleteSurroundingText(count, 0);
     }
 
+    private boolean restore(InputConnection connection, String expected, String replacement) {
+        if (privateField || numeric || anchor != focus || expected.isEmpty() || expected.length() > 4096
+                || replacement.length() > 4096 || (anchor >= 0 && anchor < expected.length())) return false;
+        connection.beginBatchEdit();
+        try {
+            // An app may reformat the word without reporting a change in cursor position.
+            if (!android.text.TextUtils.equals(expected, connection.getTextBeforeCursor(expected.length(), 0))) return false;
+            int start = anchor - expected.length();
+            if (replacement.isEmpty()) {
+                if (!connection.deleteSurroundingText(expected.length(), 0)) return false;
+            } else {
+                if (start < 0 || !connection.setSelection(start, anchor)) return false;
+                if (!connection.commitText(replacement, 1)) {
+                    connection.setSelection(anchor, anchor);
+                    return false;
+                }
+            }
+            int cursor = start + replacement.length();
+            if (start >= 0) expect(cursor, cursor);
+            return true;
+        } finally { connection.endBatchEdit(); }
+    }
+
     private void edit(InputConnection connection, JSONObject data) throws JSONException {
         int left = data.getInt("left"), right = data.getInt("right");
         int start = data.getInt("start"), end = data.getInt("end");
@@ -322,11 +360,18 @@ public final class KeyboardService extends InputMethodService {
         int cursor = anchor < 0 ? -1 : Math.max(0, anchor - left) + text.length();
         connection.beginBatchEdit();
         try {
-            if (left > 0 || right > 0) connection.deleteSurroundingText(left, right);
-            if (!text.isEmpty() || anchor != focus) connection.commitText(text, 1);
+            if ((left > 0 || right > 0) && !connection.deleteSurroundingText(left, right)) {
+                web.evaluateJavascript("window.sujianCursor?.(" + generation + ")", null);
+                return;
+            }
+            if ((!text.isEmpty() || anchor != focus) && !connection.commitText(text, 1)) {
+                web.evaluateJavascript("window.sujianCursor?.(" + generation + ")", null);
+                return;
+            }
             if (cursor >= 0) {
                 int newStart = Math.max(0, cursor + start), newEnd = Math.max(newStart, cursor + end);
                 if (start != 0 || end != 0) connection.setSelection(newStart, newEnd);
+                else if (!text.isEmpty()) restoreAnchor = cursor;
                 expect(newStart, newEnd);
             }
         } finally { connection.endBatchEdit(); }

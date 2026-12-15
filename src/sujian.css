@@ -133,9 +133,23 @@
 .sujian .emoji-choices button { font: 25px/1 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif; touch-action: pan-y; border-radius: 9px; }
 .sujian .emoji-choices button:active { background: var(--modifier); }
 @media (max-width: 359px) { .sujian .quick-6, .sujian .quick-7 { display:none; } }
-.sujian .candidates button, .sujian .all-choices button { font-size: 18px; padding: 0 11px; }
-.sujian .candidates .literal { font-size: 15px; }
-.candidate-tag { color: var(--muted); font-size: 8px; margin-left: -5px; }
+.sujian .candidates button, .sujian .all-choices button { font-size: 18px; padding: 0 11px; gap: 5px; }
+.sujian .candidates button { flex: none; height: 100%; touch-action: pan-x; }
+.sujian .candidate-bar .bar-action { height: 100%; width: 36px; }
+.sujian .all-choices button { min-height: 44px; height: auto; max-width: 100%; line-height: 1.4; padding-block: 8px; touch-action: pan-y; }
+.sujian .candidates .literal, .sujian .all-choices .literal { font-size: 15px; }
+.candidate-tag { flex: none; color: var(--icon); font-size: 10px; font-weight: 400; }
+.choice-tools { display: flex; flex: 1; min-width: 0; align-items: center; gap: 3px; height: 100%; }
+.choice-tools button { padding: 0 8px; height: 82%; font-size: 13px; border-radius: 7px; white-space: nowrap; }
+.choice-tools button[aria-pressed=true] { background: var(--paper); color: var(--accent-ink); font-weight: 600; }
+.choice-tools .cancel-code { margin-left: auto; }
+.choice-tools .cancel-code svg { width: 17px; height: 17px; }
+.sujian .keyboard-tools .reselect { flex: none; width: auto; gap: 3px; padding-inline: 6px; color: var(--accent-ink); font-size: 12px; border-radius: 6px; }
+.sujian .reselect:active { background: var(--peach); }
+@media (max-width: 339px) {
+  .choice-tools button { padding: 0 5px; }
+  .ime .keyboard-tools button:not(.format-switch, .reselect, .preedit-arrow) { width: 31px; }
+}
 .sujian .formulas { grid-template-columns: 1fr; gap: 0; }
 .sujian .formulas button { flex-direction: row; align-items: center; font-size: 11px; min-height: 42px; gap: 12px; }
 .sujian .formulas button span:last-child { font-size: 17px; }

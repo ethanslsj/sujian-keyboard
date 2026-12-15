@@ -53,12 +53,16 @@ final class ClipboardHistory {
     }
 
     void configure(boolean allowed, boolean open) {
-        if (allowed) skipPrivateCopies();
-        restricted = !allowed;
+        configure(allowed, open, false);
+    }
+
+    void configure(boolean allowed, boolean open, boolean pauseCapture) {
+        if (allowed && !pauseCapture) skipPrivateCopies();
+        restricted = !allowed || pauseCapture;
         active = allowed;
         opened = allowed && open;
         handler.removeCallbacks(expire);
-        listen(active && enabled());
+        listen(active && !restricted && enabled());
         if (listening) capture(false);
         refresh();
     }
@@ -150,7 +154,7 @@ final class ClipboardHistory {
         notice = "";
         if (action.equals("enable")) {
             store.edit().putBoolean("enabled", true).apply();
-            configure(true, true);
+            configure(true, true, restricted);
             return;
         }
         if (!enabled()) return;

@@ -6,6 +6,43 @@ import type { KeyboardController } from './useKeyboard'
 import { touchEvidence } from './spatial'
 import { android } from './android'
 
+type LetterTouch = { button: HTMLButtonElement; release?: () => void }
+const letterTouches = new WeakMap<Element, LetterTouch[]>()
+
+// Overlapping thumbs can lift in reverse order. Only wait for earlier touches on this keyboard.
+function queueLetter(button: HTMLButtonElement) {
+  const board = button.closest('.keyboard')!
+  const queue = letterTouches.get(board) ?? []
+  letterTouches.set(board, queue)
+  const touch: LetterTouch = { button }
+  queue.push(touch)
+  return (release: () => void = () => {}) => {
+    touch.release = release
+    while (queue.length) {
+      const first = queue[0]
+      if (!first.release) return
+      queue.shift()
+      if (!first.button.isConnected) continue
+      // Refresh the controller between batched taps, e.g. one-shot Shift applies just once.
+      if (queue.at(0)?.release) flushSync(first.release)
+      else first.release()
+    }
+  }
+}
+
+function letterEvidence(button: HTMLButtonElement, x: number, y: number) {
+  const hit = button.getBoundingClientRect()
+  // In the center of a key even the nearest neighbor is below decodeTouch's threshold.
+  if (Math.abs(x - hit.left - hit.width / 2) < hit.width * .24 &&
+      Math.abs(y - hit.top - hit.height / 2) < hit.height * .24) return
+  const letters = button.closest('.keyboard')?.querySelectorAll<HTMLButtonElement>('.letter')
+  if (!letters) return
+  return touchEvidence(x, y, Array.from(letters, letter => {
+    const rect = letter.getBoundingClientRect()
+    return { key: letter.dataset.key!, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height }
+  }))
+}
+
 let audio: AudioContext | undefined
 export function feedback(settings: Preferences, special = false) {
   if (settings.haptics) {
@@ -51,21 +88,36 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
   const [alternate, setAlternate] = useState(-1)
   const [menuX, setMenuX] = useState(0)
   const timer = useRef<number | undefined>(undefined)
+  const menuKey = useRef<DOMRect | null>(null)
+  const finishLetter = useRef<ReturnType<typeof queueLetter> | undefined>(undefined)
   const gesture = useRef({ x: 0, y: 0, pointer: -1, handled: false, preedit: false, count: 0, index: -1, optionWidth: 42, origin: 0 })
   const controller = useRef(input)
   const lastPointerUp = useRef(-Infinity)
   controller.current = input
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-
-  function stop() {
+  useEffect(() => () => {
     window.clearTimeout(timer.current)
+    finishLetter.current?.()
+  }, [])
+
+  function releaseLetter(commit?: () => void) {
+    const finish = finishLetter.current
+    finishLetter.current = undefined
+    if (finish) finish(commit)
+    else commit?.()
+  }
+
+  function stop(commit?: () => void) {
+    window.clearTimeout(timer.current)
+    menuKey.current = null
     setAlternate(-1)
     setPressed(false)
     gesture.current.pointer = -1
+    releaseLetter(commit)
   }
 
   function repeatKey() {
     const g = gesture.current
+    if (g.pointer === -1) return
     g.handled = true
     if (g.preedit && !controller.current.doc.py) return
     g.count++
@@ -79,6 +131,9 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
     e.preventDefault()
     const button = e.currentTarget
     button.setPointerCapture(e.pointerId)
+    if (e.pointerType === 'touch' && button.classList.contains('letter')) {
+      finishLetter.current = queueLetter(button)
+    }
     setPressed(true)
     const g = gesture.current
     Object.assign(g, { x: e.clientX, y: e.clientY, pointer: e.pointerId, handled: false, preedit: !!input.doc.py, count: 0, index: -1 })
@@ -89,9 +144,13 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
         g.handled = true
         controller.current.press('caps')
       }, 470)
-    } else if (options.length) {
+    } else if (options.length || finishLetter.current) {
       timer.current = window.setTimeout(() => {
+        // A long press is an independent symbol gesture, so let finished taps through.
+        releaseLetter()
+        if (!options.length) return
         const rect = button.getBoundingClientRect()
+        menuKey.current = rect
         const center = rect.left + rect.width / 2
         g.optionWidth = Math.min(43, Math.floor((window.innerWidth - 26) / options.length))
         const width = g.optionWidth * options.length
@@ -108,8 +167,10 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
     const g = gesture.current
     if (g.pointer !== e.pointerId) return
     const dx = e.clientX - g.x
+    const dy = e.clientY - g.y
     if (id === 'space') {
       const step = window.innerWidth < 600 ? 9 : 14
+      if (!g.handled && Math.abs(dy) > Math.abs(dx)) return
       const movement = Math.trunc(dx / step)
       if (movement) {
         g.handled = true
@@ -117,12 +178,20 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
         flushSync(() => controller.current.move(movement))
         g.x += movement * step
       }
-    } else if (id === 'delete' && dx < -32 && !g.handled) {
+    } else if (id === 'delete' && dx < -32 && -dx > Math.abs(dy) && !g.handled) {
       g.handled = true
       window.clearTimeout(timer.current)
       controller.current.press('deleteWord')
-    } else if (g.index !== -1 && Math.abs(dx) > 8) {
-      g.index = Math.min(options.length - 1, Math.max(0, Math.floor((e.clientX - g.origin) / g.optionWidth)))
+    } else if (id === 'delete' && Math.hypot(dx, dy) >= 76) {
+      // Sliding away also stops a running repeat. Releasing must not delete again.
+      stop()
+    } else if (menuKey.current) {
+      // Returning to the original key restores its default, even for menus shifted at the edge.
+      const rect = menuKey.current
+      const overKey = e.clientX >= rect.left && e.clientX <= rect.right &&
+        e.clientY >= rect.top && e.clientY <= rect.bottom
+      const index = Math.floor((e.clientX - g.origin) / g.optionWidth)
+      g.index = overKey ? 0 : Math.min(options.length - 1, Math.max(0, index))
       setAlternate(g.index)
     }
   }
@@ -131,17 +200,24 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
     const g = gesture.current
     if (g.pointer !== e.pointerId) return
     // A quick swipe can end before the browser delivers its final pointermove.
-    if (id === 'space') drag(e)
+    if (id === 'space' || id === 'delete' || g.index !== -1) drag(e)
     lastPointerUp.current = performance.now()
-    const slide = hint && Math.abs(g.y - e.clientY) > 22
+    const dx = Math.abs(g.x - e.clientX)
+    const dy = Math.abs(g.y - e.clientY)
+    const slide = hint && dy > 22 && dy > dx
     const key = options[g.index] || (slide ? hint! : id)
-    const evidence = !input.session?.privateField && input.language === 'zh' && settings.correct && /^[a-z]$/.test(key) && !slide ? touchEvidence(e.clientX, e.clientY,
-      [...(e.currentTarget.closest('.keyboard')?.querySelectorAll<HTMLButtonElement>('.letter') || [])].map(button => {
-        const r = button.getBoundingClientRect()
-        return { key: button.dataset.key!, x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height }
-      })) : undefined
-    stop()
-    if (!g.handled && (g.index >= 0 || slide || Math.hypot(e.clientX - g.x, e.clientY - g.y) < 76)) input.press(key, false, evidence, kind === 'plain')
+    const menuBelow = kind === 'plain' && !!input.session
+    const away = menuBelow ? g.y - e.clientY : e.clientY - g.y
+    const cancelled = !slide && (g.index >= 0 ? away > 52 : Math.hypot(dx, dy) >= 76)
+    if (g.handled || cancelled) return stop()
+    const { currentTarget, clientX, clientY } = e
+    stop(() => {
+      const current = controller.current
+      const scoreTouch = !current.session?.privateField && current.language === 'zh' && settings.correct &&
+        current.doc.py.length >= 2 && current.pyCursor === current.doc.py.length && /^[a-z]$/.test(key) && !slide
+      const evidence = scoreTouch ? letterEvidence(currentTarget, clientX, clientY) : undefined
+      current.press(key, false, evidence, kind === 'plain')
+    })
   }
 
   const active = pressed || input.physical === id
@@ -152,7 +228,8 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
       className={clsx(kind !== 'preedit-arrow' && 'key', className, kind, { held: active, selected, raised: alternate > -1 || preview })}
       style={kind === 'preedit-arrow' ? undefined : { flexGrow: unit }}
       onPointerDown={down} onPointerMove={drag} onPointerUp={up}
-      onPointerCancel={stop} onLostPointerCapture={(e) => { if (gesture.current.pointer === e.pointerId) stop() }}
+      onPointerCancel={e => { if (gesture.current.pointer === e.pointerId) stop() }}
+      onLostPointerCapture={e => { if (gesture.current.pointer === e.pointerId) stop() }}
       onContextMenu={(e) => e.preventDefault()}
       onClick={(e) => { if (!e.detail && performance.now() - lastPointerUp.current > 480) { feedback(settings); input.press(id, false, undefined, kind === 'plain') } }}
     >

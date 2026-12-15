@@ -14,7 +14,7 @@ function newest(items: ClipItem[], entry: ClipItem) {
     .sort((a, b) => Number(b.pinned) - Number(a.pinned)).slice(0, clipLimit)
 }
 
-export function useClipboard(input: KeyboardController) {
+export function useClipboard(input: KeyboardController, pauseCapture = false) {
   const current = useRef(input)
   current.current = input
   const session = input.session
@@ -35,9 +35,9 @@ export function useClipboard(input: KeyboardController) {
     else setState(null)
     if (session) window.sujianClipCommit = target => { if (target === id) current.current.resetExternal() }
     else if (open) window.sujianNotePaste = text => { current.current.insert(text); current.current.setHideSuggestions(true); setRequested(false) }
-    send('clipConfig', id, { allowed, open })
+    send('clipConfig', id, { allowed, open, pauseCapture })
     return () => { delete window.sujianClips; delete window.sujianClipCommit; delete window.sujianNotePaste }
-  }, [allowed, open, id, !!session])
+  }, [allowed, open, id, !!session, pauseCapture])
 
   function record(text: string) {
     if (android || !allowed || !state?.enabled || !text.trim()) return
@@ -71,7 +71,7 @@ export function useClipboard(input: KeyboardController) {
     else { input.insert(item.text); input.setHideSuggestions(true); setRequested(false) }
   }
 
-  return { available, open, state, record, act, paste, setOpen: setRequested }
+  return { available, open, state, pauseCapture, record, act, paste, setOpen: setRequested }
 }
 
 type Props = { clips: ReturnType<typeof useClipboard>; web?: boolean }
@@ -105,7 +105,7 @@ export function ClipboardSheet({ clips, web = false }: Props) {
           <button className="clip-danger" onClick={() => { act(confirm); setConfirm(null) }}>{confirm === 'disable' ? '确认关闭' : '确认清空'}</button></div>
       </div>
       : <>
-        <div className="clip-hint" role="status">{state.notice || (android ? '轻点粘贴 · 未固定的保留 24 小时' : '轻点粘贴 · 仅限当前页面')}</div>
+        <div className="clip-hint" role="status">{state.notice || (clips.pauseCapture ? '已暂停记录 · 可粘贴已有内容' : android ? '轻点粘贴 · 未固定的保留 24 小时' : '轻点粘贴 · 仅限当前页面')}</div>
         {state.items.length ? <div className="clip-list">
           {state.items.map((item, i) => <div className={`clip-item${item.pinned ? ' pinned' : ''}`} key={item.key}>
             <button className="clip-paste" onClick={() => clips.paste(item)}><span dir="auto">{item.text}</span></button>

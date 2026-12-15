@@ -35,6 +35,24 @@ test('full spellings, partial input, initials and syllable boundaries', () => {
 })
 
 function checkMixed() {
+  for (const [raw, expected] of [['wzshangban','我在上班'], ['wzchifan','我在吃饭'], ['wzkanshu','我在看书'],
+    ["w'z'shang'ban", '我在上班'], ["wz'chi'fan", '我在吃饭'], ['wzxuexi', '我在学习'],
+    ['wzxuexishuxue','我在学习数学'], ['wzshangbanle','我在上班了']]) {
+    const [top] = candidates(raw, '', [], true)
+    assert.equal(top.text, expected, raw)
+    assert.equal(top.used, raw.length)
+  }
+  assert.ok(!candidates("wzk'an'shu", '', [], true).some(item => item.text === '我在看书'))
+  for (const [raw, single, expected] of [["ji'an", '见', '吉安'], ["xi'an", '先', '西安']]) {
+    for (const personal of [[], remember([], raw.replace("'", ''), single)]) {
+      const options = candidates(raw, '', personal, true)
+      assert.equal(options[0].text, expected, raw)
+      assert.equal(options[0].used, raw.length)
+      assert.ok(!options.some(item => item.text === single && item.used === raw.length))
+    }
+  }
+  const learned = remember([], 'xxkjian', '线性空间')
+  assert.ok(!candidates("xxkji'an", '', learned, true).some(item => item.text === '线性空间'))
   for (const raw of ['xxkj', 'xxkji', 'xxkjia', 'xxkjian', "x'x'k'j", "x'x'k'jian", 'xxkongjian']) {
     const options = candidates(raw, '', [], true)
     assert.deepEqual(options.slice(0, 2).map(item => item.text), ['线性空间', '信息空间'], raw)

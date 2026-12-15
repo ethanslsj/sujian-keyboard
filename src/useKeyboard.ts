@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { predictNext, type Candidate } from './ime'
 import { decodeTouch, type TouchEvidence } from './spatial'
 import { commandChoices, exitFormula, mathValue, nextSlot, templateFrame, trimEmptyFormula } from './math'
 import { useExtension } from './extension'
 import { zhPunctuation, type Language, type Layout, type MathTab, type Shift } from './layouts'
-import { readLocal, remember, writeLocal, type usePreferences } from './preferences'
+import { readLocal, remember, writeLocal, type PersonalWord, type usePreferences } from './preferences'
 import { isEnglish, suggestEnglish } from './spelling'
 import { deleteAt, frame, offsetBy, scriptOf, splice, typeSymbol, type Frame, type Script } from './text'
 import { changeBetween, send, type Session } from './android'
@@ -15,7 +16,22 @@ const modKeys = new Set(['shift', 'greekShift', 'letters', 'abc', 'math', 'numbe
 
 // Frame.start stays at the end of the pending text for Android's committed-text diff.
 // Save the independent caret with the frame so undo also restores the editing position.
-type KeyboardFrame = Frame & { pyCursor?: number }
+type KeyboardFrame = Frame & { pyCursor?: number; phrase?: { code: string; text: string } }
+type LastChoice = {
+  original: KeyboardFrame
+  committed: KeyboardFrame
+  expected: string
+  replacement: string
+  undoOnBackspace: boolean
+  previousWords: PersonalWord[]
+  learnedWords: PersonalWord[]
+}
+type PendingRestore = {
+  request: number
+  choice: LastChoice
+  timer: number
+  actions: { run: () => void; freshInput: boolean }[]
+}
 function cursorIn(d: KeyboardFrame) { return d.pyCursor ?? d.py.length }
 
 export function useKeyboard({ settings, words, setWords }: ReturnType<typeof usePreferences>, session?: Session) {
@@ -32,9 +48,10 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   const live = useRef(doc)
   const past = useRef<KeyboardFrame[]>([])
   const future = useRef<KeyboardFrame[]>([])
-  const reversible = useRef<KeyboardFrame | null>(null)
   const skipFix = useRef('')
-  const phrase = useRef({ code: '', text: '' })
+  const lastChoice = useRef<LastChoice | null>(null)
+  const restoreSequence = useRef(0)
+  const pendingRestore = useRef<PendingRestore | null>(null)
   const [language, setLanguage] = useState<Language>(session?.latin ? 'en' : 'zh')
   const [layout, setLayout] = useState<Layout>(session?.numeric ? 'numbers' : 'letters')
   const [shift, setShift] = useState<Shift>('off')
@@ -43,12 +60,16 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   const [script, setScript] = useState<Script | null>(null)
   const [hideSuggestions, setHideSuggestions] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const [filter, setFilter] = useState<'全部' | '整段' | '首字'>('全部')
   const [hidden, setHidden] = useState(false)
   const [physical, setPhysical] = useState('')
   const releaseTimer = useRef<number | undefined>(undefined)
   const lastShift = useRef(0)
   const shiftTap = useRef(false)
   const firstEdit = useRef(true)
+  const controls = { press, choose, chooseEnglish, move, setPyCursor, cancelPreedit, insert }
+  const latest = useRef(controls)
+  latest.current = controls
 
   useEffect(() => () => window.clearTimeout(releaseTimer.current), [])
   useEffect(() => {
@@ -59,7 +80,27 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       if (updated !== id) return
       resetExternal()
     }
-    return () => { delete window.sujianCursor }
+    window.sujianRestored = (target, request, success) => {
+      const pending = pendingRestore.current
+      if (target !== id || pending?.request !== request) return
+      window.clearTimeout(pending.timer)
+      pendingRestore.current = null
+      flushSync(() => {
+        if (success) undoLearning(pending.choice)
+        else resetExternal()
+      })
+      // Recompute candidates and frequencies between queued keys. If the editor
+      // rejected the replacement, only replay input independent of the old word.
+      for (const action of pending.actions) {
+        if (success || action.freshInput) flushSync(action.run)
+      }
+    }
+    return () => {
+      window.clearTimeout(pendingRestore.current?.timer)
+      pendingRestore.current = null
+      delete window.sujianCursor
+      delete window.sujianRestored
+    }
   }, [session?.id])
   useEffect(() => {
     if (incognito || session) return
@@ -80,19 +121,29 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   const englishWord = !incognito && !session?.privateField && !session?.latin && !session?.noSuggestions && language === 'en' && layout === 'letters' && !doc.py && doc.start === doc.end && !hideSuggestions
     ? before.slice(-32).match(/(?:^|[\s(，、。“‘\u3400-\u9fff])([A-Za-z][a-z]{1,25})$/)?.[1] || '' : ''
   const choices = useMemo(() => !incognito && doc.py ? doc.py.startsWith('\\') ? commandChoices(doc.py) : decodeTouch(doc.py, before, words, settings.correct, touch, settings.fuzzy) : [], [doc.py, before, words, settings.correct, settings.fuzzy, extension.revision, incognito, touch])
+  const isFirstChar = (item: Candidate) => item.used < doc.py.length && /^\p{Script=Han}$/u.test(item.text)
+  const isWhole = (item: Candidate) => item.used === doc.py.length && item.kind !== 'literal'
+  const canFilter = expanded && choices.some(isFirstChar) && choices.some(isWhole)
+  const visibleChoices = canFilter && filter !== '全部' ? choices.filter(filter === '首字' ? isFirstChar : isWhole) : choices
+  function expand(open: boolean) {
+    setExpanded(open)
+    setFilter('全部')
+  }
   const predictions = !incognito && !session?.privateField && !doc.py && !hideSuggestions && language === 'zh' && layout === 'letters' ? predictNext(before) : []
+  const personalEnglish = useMemo(() => words.filter(w => /^[A-Za-z]+$/.test(w.text)).map(w => w.text), [words])
   const english = useMemo(() => {
     if (!englishWord || !settings.correct) return { options: [], fix: '' }
-    const personal = words.filter((w) => /^[A-Za-z]+$/.test(w.text)).map((w) => w.text)
-    return suggestEnglish(englishWord, before.slice(0, -englishWord.length), personal)
-  }, [englishWord, settings.correct, before, words])
+    return suggestEnglish(englishWord, before.slice(0, -englishWord.length), personalEnglish)
+  }, [englishWord, settings.correct, before, personalEnglish])
 
   function apply(next: KeyboardFrame, mode: 'record' | 'merge' | 'restore' = 'record') {
     const start = Math.max(0, Math.min(next.text.length, next.start))
     const pyCursor = Math.max(0, Math.min(next.py.length, cursorIn(next)))
     next = { ...next, start, end: Math.max(start, Math.min(next.text.length, next.end)), pyCursor }
     const prev = live.current
-    if (session) {
+    // A restore is sent separately with the exact text to replace. A generic diff
+    // can align on the wrong side of repeated letters or a truncated local buffer.
+    if (session && mode !== 'restore') {
       const edit = changeBetween(prev, next)
       if (edit) send(edit.type, session.id, edit)
       if (next.text.length > 2048 && !next.py && next.start === next.end && next.start === next.text.length) next = frame(next.text.slice(-256))
@@ -107,12 +158,11 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       if (!incognito && !session) writeLocal('started', true)
       firstEdit.current = false
     }
-    if (!next.py) phrase.current = { text: '', code: '' }
+    lastChoice.current = null
     if (!next.text) setScript(null)
     setHideSuggestions(false)
     setExpanded(false)
     skipFix.current = ''
-    reversible.current = null
     live.current = next
     setDoc(next)
   }
@@ -129,10 +179,12 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   }
 
   function setPyCursor(offset: number) {
+    if (pendingRestore.current) return defer(() => latest.current.setPyCursor(offset))
     const d = live.current
     if (!d.py) return
     const pyCursor = Math.max(0, Math.min(offset, d.py.length))
     if (pyCursor === cursorIn(d)) return
+    lastChoice.current = null
     live.current = { ...d, pyCursor }
     setDoc(live.current)
     setExpanded(false)
@@ -150,6 +202,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   }
 
   function move(delta: number) {
+    if (pendingRestore.current) return defer(() => latest.current.move(delta))
     const { text, start, end } = live.current
     if (live.current.py) {
       setPyCursor(cursorIn(live.current) + delta)
@@ -157,8 +210,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     }
     if (session && (session.secret || (start === end && (start + delta < 0 || end + delta > text.length)))) {
       send('move', session.id, { by: delta })
-      live.current = frame('')
-      setDoc(live.current)
+      resetExternal()
       return
     }
     const edge = delta < 0 ? start : end
@@ -166,7 +218,10 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     select(position, position)
   }
 
-  function insert(text: string) { apply(splice(live.current, text)) }
+  function insert(text: string) {
+    if (pendingRestore.current) return defer(() => latest.current.insert(text))
+    apply(splice(live.current, text))
+  }
 
   function editPreedit(from: number, to: number, value: string) {
     const d = live.current
@@ -178,17 +233,18 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     const record = !d.py || (!atEnd && !!py)
     const previous = past.current.at(-1)
     if (!py && previous?.text === next.text && previous.start === next.start && previous.end === next.end) past.current.pop()
-    apply({ ...next, py, pyCursor: from + value.length }, record ? 'record' : 'merge')
+    apply({ ...next, py, pyCursor: from + value.length, phrase: d.py ? d.phrase : undefined }, record ? 'record' : 'merge')
   }
 
   function cancelPreedit() {
+    if (pendingRestore.current) return defer(() => latest.current.cancelPreedit())
     if (!live.current.py) return
     let index = past.current.length - 1
     while (index >= 0 && past.current[index].py) index--
-    if (index < 0) {
+    if (index < 0 || live.current.phrase) {
       const d = live.current
       const start = d.start - d.py.length
-      apply(frame(d.text.slice(0, start) + d.text.slice(d.end), start), 'merge')
+      apply(frame(d.text.slice(0, start) + d.text.slice(d.end), start))
       return
     }
     const current = live.current
@@ -200,9 +256,11 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
 
   function resetExternal() {
     live.current = frame('')
-    phrase.current = { code: '', text: '' }
+    lastChoice.current = null
+    window.clearTimeout(pendingRestore.current?.timer)
+    pendingRestore.current = null
+    setTouch(null)
     skipFix.current = ''
-    reversible.current = null
     setDoc(live.current)
     setExpanded(false)
     setScript(null)
@@ -212,7 +270,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   function toggleIncognito() {
     if (!incognito) { savedDocument.current = live.current; apply(frame('')); setLanguage('en') }
     else { apply(savedDocument.current || frame('')); savedDocument.current = null; setLanguage('zh') }
-    past.current = []; future.current = []; reversible.current = null
+    past.current = []; future.current = []
     setIncognito(!incognito)
     setLayout('letters')
   }
@@ -231,6 +289,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   }
 
   function choose(item: Candidate, suffix = '') {
+    if (pendingRestore.current) return defer(() => latest.current.choose(item, suffix))
     const d = live.current
     if (!d.py) return
     const from = d.start - d.py.length
@@ -241,37 +300,73 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     }
     const rest = d.py.slice(item.used)
     const value = item.text + rest + suffix
-    const combined = { code: phrase.current.code + item.code, text: phrase.current.text + item.text }
+    const combined = { code: (d.phrase?.code || '') + item.code, text: (d.phrase?.text || '') + item.text }
+    let learnedWords = words
     if (settings.learning && !incognito && item.kind !== 'literal' && item.text.length <= (session ? 8 : 24)) {
       const typed = d.py.slice(0, item.used).replace(/'/g, '')
-      setWords((old) => {
-        let updated = remember(old, item.code, item.text)
-        if (item.kind === 'prediction' && typed.length >= 2 && !item.code.startsWith(typed) && item !== choices[0]) {
-          updated = remember(updated, typed, item.text)
-        }
-        if (rest || combined.text === item.text || combined.text.length > (session ? 8 : 12)) return updated
-        return remember(updated, combined.code, combined.text)
-      })
+      learnedWords = remember(words, item.code, item.text)
+      if (item.kind === 'prediction' && typed.length >= 2 && !item.code.startsWith(typed) && item !== choices[0]) {
+        learnedWords = remember(learnedWords, typed, item.text)
+      }
+      if (!rest && d.phrase && combined.text.length <= (session ? 8 : 12)) {
+        learnedWords = remember(learnedWords, combined.code, combined.text)
+      }
+      setWords(learnedWords)
     }
-    if (rest) phrase.current = combined
-    apply({ ...splice(d, value, from, d.end), py: suffix ? '' : rest })
-    if (item.kind === 'correction') reversible.current = d
+    const next = splice(d, value, from, d.end)
+    apply({ ...next, py: suffix ? '' : rest, phrase: rest && !suffix ? combined : undefined })
+    if (item.kind !== 'literal' && !session?.privateField && (!suffix || item.kind === 'correction')) {
+      lastChoice.current = {
+        original: d, committed: live.current, previousWords: words, learnedWords,
+        expected: suffix ? value : item.text, replacement: '', undoOnBackspace: item.kind === 'correction',
+      }
+    }
+  }
+
+  function undoLearning(choice: LastChoice) {
+    // A dictionary import or another editor's storage event takes precedence over local undo.
+    if (choice.previousWords !== choice.learnedWords) {
+      setWords(current => current === choice.learnedWords ? choice.previousWords : current)
+    }
+  }
+
+  function defer(run: () => void, freshInput = false) {
+    pendingRestore.current?.actions.push({ run, freshInput })
+  }
+
+  function reselect() {
+    const choice = lastChoice.current
+    if (!choice || choice.committed !== live.current) return
+    setTouch(null)
+    if (session) {
+      const request = ++restoreSequence.current
+      const timer = window.setTimeout(() => window.sujianRestored?.(session.id, request, false), 2000)
+      pendingRestore.current = { request, choice, timer, actions: [] }
+      apply(choice.original, 'restore')
+      send('restore', session.id, { request, expected: choice.expected, text: choice.replacement })
+    } else {
+      undoLearning(choice)
+      history()
+    }
+    if (choice.replacement) skipFix.current = choice.original.text
   }
 
   function chooseEnglish(text: string, suffix = '', learn = true) {
+    if (pendingRestore.current) return defer(() => latest.current.chooseEnglish(text, suffix, learn))
     const d = live.current
-    if (settings.learning && !incognito && learn) setWords((old) => remember(old, text.toLowerCase(), text))
+    const learnedWords = settings.learning && !incognito && learn ? remember(words, text.toLowerCase(), text) : words
+    if (learnedWords !== words) setWords(learnedWords)
     apply(splice(d, text + suffix, d.start - englishWord.length))
-    reversible.current = d
+    lastChoice.current = {
+      original: d, committed: live.current, previousWords: words, learnedWords,
+      expected: text + suffix, replacement: englishWord, undoOnBackspace: true,
+    }
   }
 
   function erase(word = false, forward = false) {
     const d = live.current
-    if (!word && !forward && reversible.current) {
-      const original = reversible.current
-      if (session) apply(original, 'restore')
-      else history()
-      skipFix.current = original.text
+    if (!word && !forward && lastChoice.current?.undoOnBackspace) {
+      reselect()
       return
     }
     if (d.py) {
@@ -313,6 +408,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       else apply({ ...live.current, py: '' })
     }
     if (layout === 'math' && key !== 'math') leaveMath()
+    lastChoice.current = null
     setShift('off')
     setScript(null)
     setExpanded(false)
@@ -322,6 +418,9 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   }
 
   function press(key: string, hardware = false, evidence?: TouchEvidence, shortcut = false) {
+    if (pendingRestore.current) {
+      return defer(() => latest.current.press(key, hardware, evidence, shortcut), /^[a-zA-Z]$/.test(key))
+    }
     const d = live.current
     if (key === 'enter' && !d.py && layout === 'math') leaveMath()
     if (session && key === 'enter' && !d.py) {
@@ -357,7 +456,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     if (key === 'escape') {
       if (expanded) setExpanded(false)
       else if (d.py) cancelPreedit()
-      else if (english.options.length) setHideSuggestions(true)
+      else if (english.options.length || predictions.length) setHideSuggestions(true)
       else if (script) setScript(null)
       else if (layout !== 'letters') modifier('abc')
       else setHidden(!hidden)
@@ -369,8 +468,8 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       setScript(null)
       if (key === 'space') return
     }
-    if (d.py && hardware && /^[1-9]$/.test(key) && choices[Number(key) - 1]) {
-      choose(choices[Number(key) - 1])
+    if (d.py && hardware && /^[1-9]$/.test(key) && visibleChoices[Number(key) - 1]) {
+      choose(visibleChoices[Number(key) - 1])
       return
     }
     if (key === 'space') {
@@ -378,9 +477,9 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       const double = !session?.latin && !session?.noSuggestions && settings.doubleSpace && now - lastSpace.current < 360 && /\S $/.test(before) && !doc.py && layout === 'letters'
       lastSpace.current = now
       if (double) { apply(splice(d, language === 'zh' ? '。' : '. ', d.start - 1)); lastSpace.current = 0; return }
-      if (d.py && choices[0]) {
-        const mixed = choices[0].kind === 'literal' && isEnglish(d.py)
-        choose(choices[0], mixed ? ' ' : '')
+      if (d.py && visibleChoices[0]) {
+        const mixed = visibleChoices[0].kind === 'literal' && isEnglish(d.py)
+        choose(visibleChoices[0], mixed ? ' ' : '')
       } else if (d === doc && english.fix && d.text === skipFix.current && settings.learning && !incognito) {
         // Undo followed by a second space affirms the user's original spelling.
         setWords((old) => remember(old, englishWord.toLowerCase(), englishWord))
@@ -467,7 +566,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       else move(key === 'ArrowLeft' ? -1 : 1)
       return
     }
-    if (key === 'ArrowDown' && doc.py) { setExpanded(true); e.preventDefault(); return }
+    if (key === 'ArrowDown' && doc.py) { if (!expanded) expand(true); e.preventDefault(); return }
     if (key === 'ArrowUp' && expanded) { setExpanded(false); e.preventDefault(); return }
     const id = keys[key] || (key.length === 1 ? key : '')
     if (!id) return
@@ -484,11 +583,13 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   }
 
   return {
-    doc, layout, language, shift, hidden, english, choices, greekCaps, script, physical,
+    doc, layout, language, shift, hidden, english, choices: visibleChoices, greekCaps, script, physical,
     pyCursor: cursorIn(doc), setPyCursor, settings,
-    expanded, setExpanded, setHideSuggestions, mathTab, setMathTab, press, choose, chooseEnglish,
+    expanded, setExpanded: expand, canFilter, filter, setFilter, setHideSuggestions, mathTab, setMathTab, press, choose, chooseEnglish,
     apply, select, move, insert, insertMath, leaveMath, replace, resetExternal, history, keyDown, keyUp, predictions, incognito, toggleIncognito,
     session, canUndo: past.current.length > 0, canRedo: future.current.length > 0,
+    canReselect: lastChoice.current?.committed === doc && layout === 'letters' && language === 'zh' && !incognito,
+    reselect, cancelPreedit,
   }
 }
 

@@ -114,7 +114,6 @@
 }
 .candidates button:first-child, .all-choices button:first-child { color: var(--accent-ink); font-weight: 630; }
 .candidates .literal { font-size: clamp(17px, 2.2cqw, 20px); }
-.expanded-code { overflow: hidden; text-overflow: ellipsis; flex: 1; font-size: 19px; padding: 0 15px; }
 .all-choices, .formulas {
   height: 100%;
   min-height: 0;

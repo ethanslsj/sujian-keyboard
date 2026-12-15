@@ -23,6 +23,7 @@ declare global {
     SujianHost?: { post(message: string): void }
     sujianSession?: (session: Session | null) => void
     sujianCursor?: (id: number) => void
+    sujianRestored?: (id: number, request: number, success: boolean) => void
     sujianClips?: (id: number, state: ClipState) => void
     sujianClipCommit?: (id: number) => void
     sujianNotePaste?: (text: string) => void

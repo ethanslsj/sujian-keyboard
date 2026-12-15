@@ -29,6 +29,20 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('button',{name:'语音听写'})).toBeVisible()
 })
 
+test('temporary mode suspends clipboard capture and English replacement until resumed', async ({ page }) => {
+  const key = (value: string) => page.locator(`[data-key="${value}"]`).click()
+  const clipConfig = () => page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'clipConfig').at(-1))
+  await page.getByRole('button', { name: '本次不学习' }).click()
+  expect(await clipConfig()).toMatchObject({ allowed: true, pauseCapture: true })
+  await key('lang')
+  for (const id of ['t', 'e', 'h', 'space']) await key(id)
+  expect((await edits(page)).map((m: { text: string }) => m.text)).toEqual(['t', 'e', 'h', ' '])
+  await page.getByRole('button', { name: '恢复个人词库' }).click()
+  expect(await clipConfig()).toMatchObject({ allowed: true, pauseCapture: false })
+  for (const id of ['t', 'e', 'h', 'space']) await key(id)
+  expect((await edits(page)).at(-1)).toMatchObject({ type: 'edit', left: 2, text: 'he ' })
+})
+
 test('voice preview never commits before confirmation or after switching editors', async ({ page }) => {
   const mic = page.getByRole('button',{name:'语音听写'})
   await mic.click()
@@ -78,7 +92,7 @@ test('voice stays off in private fields and supports English with system recogni
   await page.getByRole('button',{name:'本次不学习'}).click()
   await expect(mic).toBeVisible()
   await expect(page.getByRole('button',{name:'剪贴板历史', exact:true})).toBeVisible()
-  await expect.poll(() => page.evaluate(() => (window as any).sent.at(-1))).toMatchObject({
+  await expect.poll(() => page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'voiceConfig').at(-1))).toMatchObject({
     type:'voiceConfig', id:session.id, enabled:true,
   })
   await page.getByRole('button',{name:'剪贴板历史', exact:true}).click()
