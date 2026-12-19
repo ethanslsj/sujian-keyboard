@@ -65,7 +65,15 @@ export function installExtension(dictionary: string | ReturnType<typeof readPack
 }
 
 function boundedSet<K, V>(map: Map<K, V>, key: K, value: V, limit = 6000) {
-  if (map.size >= limit) map.clear()
+  if (map.has(key)) map.delete(key)
+  else if (map.size >= limit) {
+    // Evict the oldest 20% rather than clearing the entire cache to avoid latency spikes.
+    let drop = Math.max(1, Math.floor(limit * 0.2))
+    for (const oldKey of map.keys()) {
+      map.delete(oldKey)
+      if (--drop <= 0) break
+    }
+  }
   map.set(key, value)
 }
 
@@ -145,12 +153,17 @@ for (const [code, items] of PINYIN_DICT) {
   }
 }
 
-export const coreWordCount = entries.length + [...full].reduce((count, [code, words]) => {
-  const duplicates = new Set<string>()
-  const key = code + ' '
-  for (let i = entries.find(key); entries.starts(i, key); i++) duplicates.add(entries.row(i).split(' ')[1])
-  return count + words.filter(word => !duplicates.has(word.text)).length
-}, 0)
+let cachedCoreWordCount: number | undefined
+export function getCoreWordCount() {
+  if (cachedCoreWordCount !== undefined) return cachedCoreWordCount
+  cachedCoreWordCount = entries.length + [...full].reduce((count, [code, words]) => {
+    const duplicates = new Set<string>()
+    const key = code + ' '
+    for (let i = entries.find(key); entries.starts(i, key); i++) duplicates.add(entries.row(i).split(' ')[1])
+    return count + words.filter(word => !duplicates.has(word.text)).length
+  }, 0)
+  return cachedCoreWordCount
+}
 
 function decodeRow(rows: SortedRows, i: number) {
   const [code, text, frequency, lengths = ''] = rows.row(i).split(' ')
@@ -239,7 +252,7 @@ function contextWeight(before: string, text: string) {
       const char = word.text[1]
       if (!next.has(char)) next.set(char, Math.min(4.8, word.weight * .81 - 4))
     }
-    nextCharacters.set(last, next)
+    boundedSet(nextCharacters, last, next, 2000)
   }
   return Math.max(pair, nextCharacters.get(last)?.get(text) || 0)
 }

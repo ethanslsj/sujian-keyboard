@@ -300,7 +300,12 @@ final class VoiceInput implements SensorEventListener, AutoCloseable {
         } catch (Exception | LinkageError failure) {
             deliver(current, "error", "听写未完成，请检查麦克风后重试");
         } finally {
-            if (recorder != null) recorder.release();
+            if (recorder != null) {
+                if (recorder.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                    try { recorder.stop(); } catch (IllegalStateException ignored) { }
+                }
+                recorder.release();
+            }
         }
     }
 

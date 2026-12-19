@@ -134,7 +134,7 @@ class LatexParser {
       else if (this.s[this.i] === '}') depth--;
       this.i++;
     }
-    return this.s.slice(start, this.i - 1);
+    return this.s.slice(start, depth === 0 ? this.i - 1 : this.i);
   }
 
   private parseAtom(): MNode | null {

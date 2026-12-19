@@ -5,19 +5,45 @@ import { resolve, sep, extname } from 'node:path'
 import { networkInterfaces } from 'node:os'
 import { spawn } from 'node:child_process'
 const root = fileURLToPath(new URL('../dist/', import.meta.url))
+const rootDir = root.replace(/[\\/]$/, '')
 const port = Number(process.env.SUJIAN_PORT || 4173)
-const mime = { '.html': 'text/html; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.js':'text/javascript; charset=utf-8', '.webmanifest':'application/manifest+json', '.gz':'application/gzip', '.txt':'text/plain; charset=utf-8' }
-if (!existsSync(resolve(root, 'index.html'))) throw new Error('Please run npm install and npm run build first.')
-const server = createServer((req,res) => {
-  let path
-  try { path = resolve(root, '.' + decodeURIComponent(new URL(req.url, 'http://localhost').pathname)) } catch { res.writeHead(400).end(); return }
-  if (path !== root.replace(/[\\/]$/, '') && !path.startsWith(root.replace(/[\\/]$/, '') + sep)) { res.writeHead(403).end(); return }
-  if (existsSync(path) && statSync(path).isDirectory()) path = resolve(path, 'index.html')
-  if (!existsSync(path) || !statSync(path).isFile()) { res.writeHead(404).end('Not found'); return }
+const mime = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json',
+  '.gz': 'application/gzip',
+  '.txt': 'text/plain; charset=utf-8',
+}
+if (!existsSync(resolve(rootDir, 'index.html'))) throw new Error('Please run npm install and npm run build first.')
+
+function safeStat(filePath) {
+  try { return statSync(filePath) } catch { return null }
+}
+
+const server = createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return }
-  res.writeHead(200, { 'Content-Type': mime[extname(path)] || 'application/octet-stream', 'Content-Length': statSync(path).size, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' })
+  let filePath
+  try { filePath = resolve(rootDir, '.' + decodeURIComponent(new URL(req.url || '/', 'http://localhost').pathname)) } catch { res.writeHead(400).end(); return }
+  if (filePath !== rootDir && !filePath.startsWith(rootDir + sep)) { res.writeHead(403).end(); return }
+  let stat = safeStat(filePath)
+  if (stat?.isDirectory()) {
+    filePath = resolve(filePath, 'index.html')
+    stat = safeStat(filePath)
+  }
+  if (!stat?.isFile()) { res.writeHead(404).end('Not found'); return }
+  res.writeHead(200, {
+    'Content-Type': mime[extname(filePath)] || 'application/octet-stream',
+    'Content-Length': stat.size,
+    'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+  })
   if (req.method === 'HEAD') res.end()
-  else createReadStream(path).pipe(res)
+  else createReadStream(filePath).on('error', () => res.destroy()).pipe(res)
 })
 server.listen(port, '0.0.0.0', () => {
   console.log(`Sujian: http://localhost:${port}`)

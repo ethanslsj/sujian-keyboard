@@ -13,52 +13,132 @@ function span(name: string, text?: string) {
   return el
 }
 
-// Decorations preserve every Unicode character, so selection offsets and plain-text copies agree.
-function draw(root: HTMLElement, d: Frame) {
-  const fragment = document.createDocumentFragment()
-  let base = 0
-  const lines = d.text.split('\n')
-  lines.forEach((line, index) => {
-    const row = span('line')
-    const addRun = (s: string) => {
-      if (s.length === 0) return
-      const math = mathLine(s)
-      const run = span(math ? 'math-line' : 'text-line')
-      if (!math && !hasScript.test(s)) {
-        run.textContent = s
-        row.append(run)
-        return
-      }
-      let pos = 0
-      for (const part of s.split(tokens)) {
-        if (!part) continue
-        if (scripts.sup.includes(part[0])) run.append(span('upper-index', part))
-        else if (scripts.sub.includes(part[0])) run.append(span('lower-index', part))
-        else if (math && /^\d+⁄\d+$/.test(part)) {
-          const [top, bottom] = part.split('⁄')
-          run.append(span('fraction-top', top), '⁄', span('fraction-bottom', bottom))
-        }
-        else if (math && /^[=+−×÷≠±≤≥≈]$/.test(part) && pos && !/[\s(]/.test(s[pos - 1]) && !/\s/.test(s[pos + 1] || '')) {
-          run.append(span('infix', part))
-        }
-        else if (math && !operators.test(part) && /^[a-zA-Zα-ωΑ-Ω]+$/.test(part)) run.append(span('variable', part))
-        else run.append(part)
-        pos += part.length
-      }
+type RenderedDoc = {
+  keys: string[]
+  nodes: HTMLSpanElement[]
+  hasBr: boolean
+}
+
+function renderLine(line: string, py?: string, pyEnd = -1) {
+  const row = span('line')
+  const addRun = (s: string) => {
+    if (s.length === 0) return
+    const math = mathLine(s)
+    const run = span(math ? 'math-line' : 'text-line')
+    if (!math && !hasScript.test(s)) {
+      run.textContent = s
       row.append(run)
+      return
     }
+    let pos = 0
+    for (const part of s.split(tokens)) {
+      if (!part) continue
+      if (scripts.sup.includes(part[0])) run.append(span('upper-index', part))
+      else if (scripts.sub.includes(part[0])) run.append(span('lower-index', part))
+      else if (math && /^\d+⁄\d+$/.test(part)) {
+        const [top, bottom] = part.split('⁄')
+        run.append(span('fraction-top', top), '⁄', span('fraction-bottom', bottom))
+      }
+      else if (math && /^[=+−×÷≠±≤≥≈]$/.test(part) && pos && !/[\s(]/.test(s[pos - 1]) && !/\s/.test(s[pos + 1] || '')) {
+        run.append(span('infix', part))
+      }
+      else if (math && !operators.test(part) && /^[a-zA-Zα-ωΑ-Ω]+$/.test(part)) run.append(span('variable', part))
+      else run.append(part)
+      pos += part.length
+    }
+    row.append(run)
+  }
     const add = (s: string) => s.split(/([\u3400-\u9fff，。？！：、；]+)/).forEach(addRun)
+  if (py && pyEnd >= 0) {
+    add(line.slice(0, pyEnd - py.length))
+    row.append(span('pending', py))
+    add(line.slice(pyEnd))
+  } else add(line)
+  return row
+}
+
+// Decorations preserve every Unicode character, so selection offsets and plain-text copies agree.
+function draw(root: HTMLElement, d: Frame, prev: RenderedDoc | null): RenderedDoc {
+  const lines = d.text.split('\n')
+  const keys = new Array<string>(lines.length)
+  const pyEnds = new Array<number>(lines.length)
+  let base = 0
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
     if (d.py && d.start > base && d.start <= base + line.length) {
-      add(line.slice(0, d.start - base - d.py.length))
-      row.append(span('pending', d.py))
-      add(line.slice(d.start - base))
-    } else add(line)
-    fragment.append(row)
-    if (index < lines.length - 1) fragment.append('\n')
+      const pyEnd = d.start - base
+      pyEnds[i] = pyEnd
+      keys[i] = `${line}\0${pyEnd}\0${d.py}`
+    } else {
+      pyEnds[i] = -1
+      keys[i] = line
+    }
     base += line.length + 1
-  })
-  if (!d.text || d.text.endsWith('\n')) fragment.append(document.createElement('br'))
+  }
+  const needBr = !d.text || d.text.endsWith('\n')
+
+  const expectedChildren = prev ? prev.nodes.length * 2 - 1 + (prev.hasBr ? 1 : 0) : -1
+  if (prev && prev.nodes.length > 0 && root.childNodes.length === expectedChildren && root.firstChild === prev.nodes[0]) {
+    const oldLen = prev.keys.length
+    const newLen = keys.length
+    let prefix = 0
+    while (prefix < oldLen && prefix < newLen && prev.keys[prefix] === keys[prefix]) prefix++
+    let suffix = 0
+    while (suffix < oldLen - prefix && suffix < newLen - prefix && prev.keys[oldLen - 1 - suffix] === keys[newLen - 1 - suffix]) suffix++
+
+    if (oldLen === newLen) {
+      const nodes = prev.nodes.slice()
+      for (let i = prefix; i < newLen - suffix; i++) {
+        const next = renderLine(lines[i], d.py, pyEnds[i])
+        root.replaceChild(next, nodes[i])
+        nodes[i] = next
+      }
+      if (needBr && !prev.hasBr) root.append(document.createElement('br'))
+      else if (!needBr && prev.hasBr && root.lastChild?.nodeName === 'BR') root.lastChild.remove()
+      return { keys, nodes, hasBr: needBr }
+    }
+
+    if (prefix > 0 || suffix > 0) {
+      if (prev.hasBr && root.lastChild?.nodeName === 'BR') root.lastChild.remove()
+      const oldMidEnd = oldLen - suffix
+      const newMidEnd = newLen - suffix
+      const nodes = new Array<HTMLSpanElement>(newLen)
+      for (let i = 0; i < prefix; i++) nodes[i] = prev.nodes[i]
+      for (let i = 0; i < suffix; i++) nodes[newMidEnd + i] = prev.nodes[oldMidEnd + i]
+      for (let i = prefix; i < newMidEnd; i++) nodes[i] = renderLine(lines[i], d.py, pyEnds[i])
+
+      const removeEnd = suffix > 0 ? prev.nodes[oldMidEnd] : null
+      let cursor = prefix > 0 ? prev.nodes[prefix - 1].nextSibling : root.firstChild
+      while (cursor && cursor !== removeEnd) {
+        const next = cursor.nextSibling
+        cursor.remove()
+        cursor = next
+      }
+
+      const frag = document.createDocumentFragment()
+      if (prefix > 0) {
+        for (let i = prefix; i < newMidEnd; i++) frag.append('\n', nodes[i])
+        if (suffix > 0) frag.append('\n')
+      } else {
+        for (let i = 0; i < newMidEnd; i++) frag.append(nodes[i], '\n')
+      }
+      root.insertBefore(frag, removeEnd)
+      if (needBr) root.append(document.createElement('br'))
+      return { keys, nodes, hasBr: needBr }
+    }
+  }
+
+  const fragment = document.createDocumentFragment()
+  const nodes = new Array<HTMLSpanElement>(lines.length)
+  for (let i = 0; i < lines.length; i++) {
+    const row = renderLine(lines[i], d.py, pyEnds[i])
+    nodes[i] = row
+    fragment.append(row)
+    if (i < lines.length - 1) fragment.append('\n')
+  }
+  if (needBr) fragment.append(document.createElement('br'))
   root.replaceChildren(fragment)
+  return { keys, nodes, hasBr: needBr }
 }
 
 function point(root: HTMLElement, target: number) {
@@ -97,6 +177,8 @@ export default function Editor({ input, fieldRef, active, onClipboard }: EditorP
   const composing = useRef(false)
   const current = useRef(input)
   const last = useRef<Frame | null>(null)
+  const rendered = useRef<RenderedDoc | null>(null)
+  const positionRef = useRef<(() => void) | null>(null)
   current.current = input
 
   useLayoutEffect(() => {
@@ -106,9 +188,13 @@ export default function Editor({ input, fieldRef, active, onClipboard }: EditorP
     if (composing.current) return
     if (!last.current) root.setAttribute('virtualkeyboardpolicy', 'manual')
     const changed = !last.current || doc.text !== last.current.text || doc.py !== last.current.py
-    if (changed) draw(root, doc)
+      || (!!doc.py && doc.start !== last.current.start)
+    if (changed) rendered.current = draw(root, doc, last.current ? rendered.current : null)
     last.current = doc
-    if (!active) return
+    if (!active) {
+      positionRef.current = null
+      return
+    }
     if (document.activeElement !== root) root.focus({ preventScroll: true })
     const start = doc.start - doc.py.length + pyCursor
     const end = doc.start === doc.end ? start : doc.end
@@ -146,16 +232,25 @@ export default function Editor({ input, fieldRef, active, onClipboard }: EditorP
       if (y + height > max) viewport.scrollTop = y + height + pad - viewport.clientHeight
       else if (y < viewport.scrollTop) viewport.scrollTop = Math.max(0, y - pad)
     }
+    positionRef.current = position
     position()
-    const observer = new ResizeObserver(position)
+  }, [doc, pyCursor, fieldRef, active])
+
+  useEffect(() => {
+    if (!active) return
+    const root = fieldRef.current
+    const viewport = scroll.current
+    if (!root || !viewport) return
+    const reposition = () => positionRef.current?.()
+    const observer = new ResizeObserver(reposition)
     observer.observe(root)
     observer.observe(viewport)
-    document.fonts.addEventListener('loadingdone', position)
+    document.fonts.addEventListener('loadingdone', reposition)
     return () => {
       observer.disconnect()
-      document.fonts.removeEventListener('loadingdone', position)
+      document.fonts.removeEventListener('loadingdone', reposition)
     }
-  }, [doc, pyCursor, fieldRef, active])
+  }, [fieldRef, active])
 
   useEffect(() => {
     const sync = () => {

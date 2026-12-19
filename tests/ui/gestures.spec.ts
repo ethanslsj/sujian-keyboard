@@ -120,11 +120,44 @@ test('unrelated pointer cancellation leaves repeat active and sliding away stops
   const point = await start(page, 'delete')
   await key(page, 'delete').dispatchEvent('pointercancel', { pointerId: 77, pointerType: 'touch' })
   await page.clock.runFor(550)
+  await page.mouse.move(point.x, point.y - 90)
   const remaining = (await field(page).textContent())!
   expect(remaining.length).toBeGreaterThan(0)
   expect(remaining.length).toBeLessThan(9)
-  await page.mouse.move(point.x, point.y - 90)
   await page.clock.runFor(900)
   await page.mouse.up()
   await expect(field(page)).toHaveText(remaining)
+})
+
+test('letter keys show non-Greek subHints without enabling vertical swipe, and long-press popups annotate non-Greek symbols only', async ({ page }) => {
+  await expect(key(page, 'a').locator('.hint')).toHaveText('@')
+  await expect(key(page, 'm').locator('.hint')).toHaveText('/')
+  await expect(key(page, 'x').locator('.hint')).toHaveText('×')
+  await expect(key(page, 'v').locator('.hint')).toHaveText('=')
+
+  // Vertical swipe on home/bottom-row subHint must not trigger swipe-shortcut (still types letter).
+  await key(page, 'lang').click()
+  const aPoint = await start(page, 'a')
+  await page.mouse.move(aPoint.x, aPoint.y + 42)
+  await page.mouse.up()
+  await expect(field(page)).toHaveText('a')
+
+  // Long press on m: non-Greek ∞ has data-note="无穷", Greek μ has no data-note, and textContent stays pure.
+  await start(page, 'm')
+  await page.clock.runFor(500)
+  const mItems = page.locator('.alternates span')
+  await expect(mItems).toHaveText(['/', 'μ', '∞'])
+  await expect(mItems.nth(1)).not.toHaveAttribute('data-note')
+  await expect(mItems.nth(2)).toHaveAttribute('data-note', '无穷')
+  await page.mouse.up()
+
+  // Long press on x: non-Greek × and ² are annotated, Greek χ is unannotated.
+  await start(page, 'x')
+  await page.clock.runFor(500)
+  const xItems = page.locator('.alternates span')
+  await expect(xItems).toHaveText(['×', 'χ', '²'])
+  await expect(xItems.nth(0)).toHaveAttribute('data-note', '乘号')
+  await expect(xItems.nth(1)).not.toHaveAttribute('data-note')
+  await expect(xItems.nth(2)).toHaveAttribute('data-note', '平方')
+  await page.mouse.up()
 })

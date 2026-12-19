@@ -10,11 +10,11 @@
 | `src/useKeyboard.ts`、`src/text.ts`、`src/math.ts` | 编辑状态、选区、模板、候选确认与撤回 |
 | `src/Keyboard.tsx`、`src/Key.tsx`、`src/sujian.css` | 两个平台共用的键面和触控手势 |
 | `src/layouts.ts`、`src/Clipboard.tsx` | `mathShortcuts` 定义常驻符号，剪贴板面板负责展示和网页版临时历史 |
-| `src/SystemKeyboard.tsx`、`src/android.ts` | 输入会话、敏感字段策略和相对编辑操作 |
-| `android/app/src/main/java/io/github/ethanslsj/sujian/` | `KeyboardService` 管理输入会话，`ClipboardHistory` 管理本地剪贴板，`NotebookActivity` 管理听写权限，`VoiceInput` 处理传感器与录音，`OfflineSpeech` 加载模型并识别普通话 |
+| `src/SystemKeyboard.tsx`、`src/android.ts`、`src/ErrorBoundary.tsx` | 输入会话、敏感字段策略、类型化原生桥接消息、相对编辑操作与界面异常兜底 |
+| `android/app/src/main/java/io/github/ethanslsj/sujian/`、`android/app/proguard-rules.pro` | `KeyboardService` 管理输入会话与主题底色，`ClipboardHistory` 管理本地剪贴板，`NotebookActivity` 管理听写权限，`VoiceInput` 处理传感器与录音，`OfflineSpeech` 加载模型并识别普通话，正式包通过 R8/ProGuard 规则保留桥接与原生依赖 |
 | `tests/android/` | 独立的测试编辑器和模拟器点击脚本，正式 APK 不包含此应用 |
 
-前端或资源变动后先执行 `npm run build`。网页保留可读 JSON 词库的 gzip 下载格式。构建 APK 时，`prepareAndroidDictionary` 将该数据无损转换为专用词库格式，然后以 Brotli 压缩。`src/packed.ts` 从 Android 内置格式重建排序索引，输入引擎按查询解码词条，不改变网页词库。`compressVoiceModel` 以文件 SHA-256 检验完整的 Vosk 模型，将数值文件按字节平面预处理后以 Brotli 压缩。手机上的 `OfflineSpeech` 在需要听写时分块还原文件并逐个验算 SHA-256。APK 内置的网页、两个词库和语音模型均完全离线。仅架构 APK 供同架构设备使用，通用包适合一般发布和自动选择。
+前端或资源变动后先执行 `npm run build`（或直接运行 `npm run verify` 执行完整类型检查、单测、术语校验、构建与 UI 测试）。网页保留可读 JSON 词库的 gzip 下载格式。构建 APK 时，`prepareAndroidDictionary` 将该数据无损转换为专用词库格式，然后以 Brotli 压缩。`src/packed.ts` 从 Android 内置格式重建排序索引，输入引擎按查询解码词条，不改变网页词库。`compressVoiceModel` 以文件 SHA-256 检验完整的 Vosk 模型，将数值文件按字节平面预处理后以 Brotli 压缩。手机上的 `OfflineSpeech` 在需要听写时分块还原文件并逐个验算 SHA-256。APK 内置的网页、两个词库和语音模型均完全离线。仅架构 APK 供同架构设备使用，通用包适合一般发布和自动选择。
 
 ## 数据更新
 

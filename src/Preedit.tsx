@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Key } from './Key'
 import type { KeyboardController } from './useKeyboard'
 import './preedit.css'
@@ -9,6 +9,7 @@ export default function Preedit({ input }: { input: KeyboardController }) {
   const viewport = useRef<HTMLDivElement>(null)
   const code = useRef<HTMLSpanElement>(null)
   const caret = useRef<HTMLSpanElement>(null)
+  const revealRef = useRef<(() => void) | null>(null)
   const name = py.startsWith('\\') ? '命令' : '拼音'
 
   useLayoutEffect(() => {
@@ -21,11 +22,17 @@ export default function Preedit({ input }: { input: KeyboardController }) {
       if (x < pad) scroller.scrollLeft += x - pad
       else if (x > box.width - pad) scroller.scrollLeft += x - box.width + pad
     }
+    revealRef.current = reveal
     reveal()
-    const observer = new ResizeObserver(reveal)
+  }, [py, pyCursor])
+
+  useEffect(() => {
+    const scroller = viewport.current
+    if (!scroller) return
+    const observer = new ResizeObserver(() => revealRef.current?.())
     observer.observe(scroller)
     return () => observer.disconnect()
-  }, [py, pyCursor])
+  }, [])
 
   return <div className="keyboard-state typing preedit" dir="ltr" onMouseDown={e => e.preventDefault()}>
     <div className="preedit-scroll" ref={viewport} role="slider" tabIndex={0}

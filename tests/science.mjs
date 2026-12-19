@@ -10,9 +10,9 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 })
 try {
-  const { candidates, installExtension, scienceTerms, coreWordCount } = await vite.ssrLoadModule('/src/ime.ts')
+  const { candidates, installExtension, scienceTerms, getCoreWordCount } = await vite.ssrLoadModule('/src/ime.ts')
   const pack = JSON.parse(gunzipSync(readFileSync(new URL('../public/dictionaries/extended.json.gz', import.meta.url))))
-  console.log({ coreWordCount, extended: pack.count, terms: scienceTerms.length })
+  console.log({ coreWordCount: getCoreWordCount(), extended: pack.count, terms: scienceTerms.length })
   const reports = []
   for (const mode of ['core', 'extended']) {
     if (mode === 'extended') installExtension(pack.dictionary, pack.hints)

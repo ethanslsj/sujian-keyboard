@@ -33,7 +33,7 @@ export function toLatex(text: string) {
       .replace(/(√|∛|∜)\(([^()]*)\)/g, '$1{$2}')
       .replace(/\(([^()]+)\)⁄\(([^()]+)\)/g, '\\frac{$1}{$2}')
       .replace(/([\w.]+)⁄([\w.]+)/g, '\\frac{$1}{$2}')
-      .replace(/\b(sin|cos|tan|log|ln|lim|exp|cot|sec|arcsin|arccos|arctan)\b/g, '\\$1')
+      .replace(/(?<!\\)\b(sin|cos|tan|log|ln|lim|exp|cot|sec|arcsin|arccos|arctan)\b/g, '\\$1')
     return Array.from(converted, (c, index) => {
       const replacement = latex[c] || c
       return replacement.length > 1 && replacement.startsWith('\\') && /[a-z]/i.test(converted[index + 1] || '') ? replacement + ' ' : replacement
@@ -89,7 +89,7 @@ export function calculate(value: string) {
   if (!raw || raw.length > 500) return ''
   const text = expandScripts(raw, (op, s) => `${op}(${s})`).replace(/[½⅓¼⅔¾]/g, (c) => `(${fractions[c]})`)
     .replace(/[×·]/g, '*').replace(/[÷⁄]/g, '/').replace(/−/g, '-')
-    .replace(/（/g, '(').replace(/）/g, ')').replace(/\s/g, '').replace(/pi/gi, 'π')
+    .replace(/（/g, '(').replace(/）/g, ')').replace(/\s/g, '').replace(/(?<![a-z])pi(?![a-z])/gi, 'π')
   const tokens = text.match(/\d*\.\d+|\d+\.?\d*|[a-z]+|./gi) || []
   let i = 0
   const peek = () => tokens[i] || ''
@@ -97,12 +97,13 @@ export function calculate(value: string) {
   function primary(): number {
     const token = take()
     if (!token) throw new Error()
+    const fn = token.toLowerCase()
     let n: number
     if (token === '(') {
       n = add()
       if (take() !== ')') throw new Error()
     } else if (token === 'π' || token === 'e') n = token === 'π' ? Math.PI : Math.E
-    else if (Object.prototype.hasOwnProperty.call(functions, token)) n = functions[token](primary())
+    else if (Object.prototype.hasOwnProperty.call(functions, fn)) n = functions[fn](primary())
     else if (/^[.\d]/.test(token)) n = Number(token)
     else throw new Error()
     if (peek() === '°') { take(); n = n * Math.PI / 180 }
@@ -127,7 +128,7 @@ export function calculate(value: string) {
     while (true) {
       if (peek() === '*') { take(); n *= power() }
       else if (peek() === '/') { take(); n /= power() }
-      else if (/^[a-zπ(√∛∜]/.test(peek())) n *= power()
+      else if (/^[a-zπ(√∛∜]/i.test(peek())) n *= power()
       else return n
     }
   }

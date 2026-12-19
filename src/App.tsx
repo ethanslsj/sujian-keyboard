@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { BookOpen, Check, Copy, Eye, EyeOff, Keyboard as KeyboardIcon, LockKeyhole, Moon, Redo2, Settings, ShieldCheck, Sparkles, Sun, Trash2, Undo2 } from 'lucide-react'
 import Editor from './Editor'
 import Keyboard, { Reselect } from './Keyboard'
@@ -9,8 +9,8 @@ import { usePreferences } from './preferences'
 import { copyText, frame } from './text'
 import { useKeyboard } from './useKeyboard'
 import { extensionMeta, loadExtension, useExtension } from './extension'
-import { coreWordCount } from './ime'
-import { android } from './android'
+import { getCoreWordCount } from './ime'
+import { android, send } from './android'
 import { ClipboardButton, ClipboardSheet, useClipboard } from './Clipboard'
 
 export default function App() {
@@ -28,13 +28,23 @@ export default function App() {
   const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const selected = doc.text.slice(doc.start, doc.end)
   const copied = copiedText !== null && copiedText === doc.text
-  const count = [...(selected || doc.text).replace(/\s/g, '')].length
-  const slots = [...doc.text].filter(c => c === '□').length
+  const countSource = selected || doc.text
+  const count = useMemo(() => {
+    let total = 0
+    for (const ch of countSource) if (!/\s/.test(ch)) total++
+    return total
+  }, [countSource])
+  const slots = useMemo(() => {
+    let total = 0
+    for (let i = doc.text.indexOf('□'); i !== -1; i = doc.text.indexOf('□', i + 1)) total++
+    return total
+  }, [doc.text])
 
   useEffect(() => { void loadExtension(true) }, [])
   useEffect(() => {
     document.documentElement.style.background = settings.dark ? '#121316' : '#efefe9'
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', settings.dark ? '#121316' : '#ffffff')
+    if (android) send('theme', undefined, { dark: settings.dark })
   }, [settings.dark])
   useEffect(() => () => clearTimeout(timeout.current), [])
 
@@ -74,7 +84,10 @@ export default function App() {
             <div className={preview ? 'editor-container visually-hidden-editor' : 'editor-container'}>
               <Editor input={input} fieldRef={field} active={!panel && !preview} onClipboard={clips.record} />
             </div>
-            {preview && <div className="formatted-note" aria-label="排版预览"><RichMathText text={doc.text || '还没有内容，回到笔记开始输入。'} /></div>}
+            {preview && <div className="formatted-note" aria-label="排版预览" onCopy={() => {
+              const value = window.getSelection()?.toString() || ''
+              if (value) clips.record(value)
+            }}><RichMathText text={doc.text || '还没有内容，回到笔记开始输入。'} /></div>}
             <div className="editing-tools flex items-center justify-between" onMouseDown={e => e.preventDefault()}>
               <div className="flex items-center">
                 <button className="tool" aria-label="撤销" disabled={!input.canUndo} onClick={() => history()}><Undo2 /></button>
@@ -114,9 +127,9 @@ export default function App() {
       <div className="companion-rule" />
       <p>全拼、简拼与中英混输。<br />空格选词，滑动移动光标。</p>
       <p>分式、积分与矩阵模板。<br />点下一格，接着写。</p>
-      <button className="dictionary-link" onClick={() => setPanel('dictionary')}><BookOpen size={16} /><span>{((coreWordCount + (extension.phase === 'ready' ? extensionMeta.count : 0)) / 10000).toFixed(1)} 万词条<span className="small">{extension.phase === 'ready' ? '扩展词库已启用' : '可添加扩展词库'}</span></span></button>
+      <button className="dictionary-link" onClick={() => setPanel('dictionary')}><BookOpen size={16} /><span>{((getCoreWordCount() + (extension.phase === 'ready' ? extensionMeta.count : 0)) / 10000).toFixed(1)} 万词条<span className="small">{extension.phase === 'ready' ? '扩展词库已启用' : '可添加扩展词库'}</span></span></button>
       <div className="companion-note"><ShieldCheck size={14} />输入内容留在你的设备</div>
     </aside>
-    {panel && <Panels panel={panel} setPanel={setPanel} preferences={preferences} input={input} notify={notify} />}
+    {panel && <Panels panel={panel} setPanel={setPanel} preferences={preferences} input={input} notify={notify} onClipboard={clips.record} />}
   </div>
 }

@@ -40,7 +40,7 @@ export function useClipboard(input: KeyboardController, pauseCapture = false) {
   }, [allowed, open, id, !!session, pauseCapture])
 
   function record(text: string) {
-    if (android || !allowed || !state?.enabled || !text.trim()) return
+    if (android || !allowed || pauseCapture || !state?.enabled || !text.trim()) return
     const key = String(++sequence.current)
     setState(old => {
       if (!old?.enabled) return old

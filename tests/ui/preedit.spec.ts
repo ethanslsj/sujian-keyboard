@@ -191,3 +191,54 @@ test('a LaTeX command typed after pinyin starts a separate composition', async (
   await field.press('Space')
   await expect(field).toHaveText('你好$\\alpha$')
 })
+
+test('uppercase letter commits multi-letter pinyin while keeping single-letter and literal prefixes', async ({ page }) => {
+  const field = await note(page)
+  await field.pressSequentially('woshiP')
+  await expect(field).toHaveText('我是P')
+  await field.press('Space')
+  await field.pressSequentially('pH')
+  await expect(field).toHaveText('我是P pH')
+  await field.press('Space')
+  await field.pressSequentially('macO')
+  await expect(field).toHaveText('我是P pH macO')
+})
+
+test('editing one line preserves unchanged line DOM nodes across typing and newlines', async ({ page }) => {
+  const field = await note(page)
+  await field.pressSequentially('111')
+  await field.press('Enter')
+  await field.pressSequentially('222')
+  await field.press('Enter')
+  await field.pressSequentially('333')
+  await expect(field).toHaveText('111\n222\n333')
+
+  await page.evaluate(() => {
+    const lines = document.querySelectorAll('.writing > .line')
+    ;(window as unknown as Record<string, Element>).__firstLine = lines[0]
+    ;(window as unknown as Record<string, Element>).__lastLine = lines[2]
+  })
+
+  for (let i = 0; i < 4; i++) await field.press('ArrowLeft')
+  await field.pressSequentially('nihao')
+  await field.press('Space')
+  await expect(field).toHaveText('111\n222你好\n333')
+
+  const preserved = await page.evaluate(() => {
+    const lines = document.querySelectorAll('.writing > .line')
+    const w = window as unknown as Record<string, Element>
+    return lines[0] === w.__firstLine && lines[2] === w.__lastLine
+  })
+  expect(preserved).toBe(true)
+
+  await field.press('Enter')
+  await field.pressSequentially('444')
+  await expect(field).toHaveText('111\n222你好\n444\n333')
+  const preservedAfterNewline = await page.evaluate(() => {
+    const lines = document.querySelectorAll('.writing > .line')
+    const w = window as unknown as Record<string, Element>
+    return lines[0] === w.__firstLine && lines[3] === w.__lastLine
+  })
+  expect(preservedAfterNewline).toBe(true)
+})
+

@@ -26,6 +26,25 @@ export const alternates: Record<string, string[]> = {
   '∫': ['∬', '∭', '∮'], '∑': ['∏', 'Σ'], '∞': ['+∞', '−∞'],
 }
 
+// Primary non-Greek long-press symbols shown as subtle corner hints on letter keycaps.
+export const letterHints: Record<string, string> = {
+  a: '@', s: '#', d: '$', f: '%', g: '&', h: '-', j: '+', k: '(', l: ')',
+  z: '*', x: '×', c: '©', v: '=', b: '!', n: '?', m: '/',
+}
+
+// Concise annotations inside long-press popups for non-Greek symbols (Greek letters are self-evident from key initials).
+export const alternateNotes: Record<string, string> = {
+  ā: '一声', á: '二声', ǎ: '三声', à: '四声',
+  '∑': '求和', '°': '度', '±': '正负', '×': '乘号', '÷': '除号',
+  '²': '平方', '©': '版权', '℃': '摄氏', '¢': '美分',
+  '≠': '不等', '≈': '约等', '∞': '无穷',
+  '∓': '负正', '⊕': '直和', '·': '点乘', '⊗': '张量',
+  '⁄': '分斜', '∶': '比号', '≡': '恒等', '≤': '小等', '≥': '大等',
+  '∛': '立方根', '∜': '四次根', '∬': '二重', '∭': '三重', '∮': '环路',
+  '∏': '连乘', "'": '隔音', '、': '顿号', '…': '省略',
+  '⟨': '尖括', '⟩': '尖括', '（': '全角', '）': '全角',
+}
+
 export const quickSymbols = ['+', '−', '×', '÷', '=', 'π', '√', 'x²', '∫', '∑', '∞']
 export const mathShortcuts = ['+', '−', '×', '÷', '=', '(', ')']
 

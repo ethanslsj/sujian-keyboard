@@ -1,8 +1,8 @@
 import { ArrowBigUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CornerDownLeft, Delete, Keyboard as KeyboardIcon, Smile, Space, Undo2, X } from 'lucide-react'
-import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 import { feedback, Key } from './Key'
-import { alternates, digits, emojiSets, formulas, mathLayouts, mathShortcuts, mathTabs, quickSymbols, row1, row2, row3 } from './layouts'
+import { alternates, digits, emojiSets, formulas, letterHints, mathLayouts, mathShortcuts, mathTabs, quickSymbols, row1, row2, row3 } from './layouts'
 import type { Preferences } from './preferences'
 import { scriptOf } from './text'
 import { toLatex } from './assistant'
@@ -35,8 +35,19 @@ function CandidateBar({ input, settings }: BoardProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const { choices, doc, expanded } = input
   useLayoutEffect(() => { if (scroller.current) scroller.current.scrollLeft = 0 }, [doc.py, doc.start, expanded])
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+      e.preventDefault()
+      el.scrollLeft += e.deltaY
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [expanded])
   return (
-    <div className="candidate-bar" aria-label="候选栏">
+    <div className="candidate-bar" role="region" aria-label="候选栏">
       <MathSwitch input={input} settings={settings} />
       {expanded ? <div className="choice-tools">
         {input.canFilter && (['全部', '整段', '首字'] as const).map(name => (
@@ -52,7 +63,7 @@ function CandidateBar({ input, settings }: BoardProps) {
           ))}
         </div>
       )}
-      {doc.py ? <button className="bar-action" aria-label={expanded ? '收起候选词' : '展开候选词'} onClick={() => input.setExpanded(!expanded)}>{expanded ? <ChevronUp /> : <ChevronDown />}</button>
+      {doc.py ? <button className="bar-action" aria-expanded={expanded} aria-label={expanded ? '收起候选词' : '展开候选词'} onClick={() => input.setExpanded(!expanded)}>{expanded ? <ChevronUp /> : <ChevronDown />}</button>
         : <button className="bar-action" aria-label={input.predictions.length ? '关闭联想词' : '关闭英文建议'} onClick={() => input.setHideSuggestions(true)}><X /></button>}
     </div>
   )
@@ -88,7 +99,7 @@ export default function Keyboard({ input, settings }: BoardProps) {
     const char = cn || shift !== 'off' ? id.toUpperCase() : id
     const options = hint ? [hint] : alternates[id]
     return (
-      <Key key={id} id={id} {...common} hint={hint} options={options} popup={char}
+      <Key key={id} id={id} {...common} hint={hint} subHint={hint ? undefined : letterHints[id]} options={options} popup={char}
         className={clsx('letter', { homing: id === 'f' || id === 'j' })}>{char}</Key>
     )
   }
@@ -160,7 +171,7 @@ export default function Keyboard({ input, settings }: BoardProps) {
     <section className={clsx('keyboard', { 'math-board': math })} aria-label="素键虚拟键盘" onMouseDown={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()}>
       <div className="rail">
         {input.session?.secret ? <div className="secret-symbols">{[...'1234567890'].map(symbolId => symbol(symbolId))}</div> : showWords ? <CandidateBar {...common} /> : math ? (
-          <div className="math-tabs" aria-label="数理分类">
+          <div className="math-tabs" role="group" aria-label="数理分类">
             {mathTabs.map((tab) => (
               <button key={tab} className={mathTab === tab ? 'current' : ''} aria-pressed={tab === mathTab}
                 onClick={() => { feedback(settings); input.setMathTab(tab) }}>{tab}</button>
@@ -169,7 +180,7 @@ export default function Keyboard({ input, settings }: BoardProps) {
             <button className="bar-action" aria-label="返回字母键盘" onClick={() => input.press('abc')}><KeyboardIcon /></button>
           </div>
         ) : (
-          <div className="shortcuts" aria-label="数理快捷输入">
+          <div className="shortcuts" role="group" aria-label="数理快捷输入">
             <MathSwitch {...common} />
             <div className="quick-symbols">
               {quickSymbols.map((id, index) => (

@@ -46,6 +46,7 @@ export function scriptOf(key: string, mode: Script) {
 }
 
 const pairings: Record<string, string> = { '(': ')', '[': ']', '{': '}', '（': '）', '【': '】', '《': '》', '“': '”', '「': '」', '‘': '’', '⟨': '⟩' }
+const closingPairs = new Set(Object.values(pairings))
 const functions = new Set(['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'arcsin', 'arccos', 'arctan', 'ln', 'log', 'lg', 'exp', 'lim', '√', '∛', '∜', 'abs', 'max', 'min'])
 
 export function typeSymbol(doc: Frame, key: string) {
@@ -69,7 +70,7 @@ export function typeSymbol(doc: Frame, key: string) {
     if (slot >= 0) return frame(result.text, start + open.length + slot, start + open.length + slot + 1)
     return frame(result.text, selection ? result.start : result.start - 1)
   }
-  if (start === end && text[start] === key && Object.values(pairings).includes(key)) return frame(text, start + 1)
+  if (start === end && text[start] === key && closingPairs.has(key)) return frame(text, start + 1)
   return splice(doc, key)
 }
 
@@ -97,11 +98,13 @@ export async function copyText(value: string) {
     control.value = value
     const active = document.activeElement as HTMLElement | null
     const selection = window.getSelection()
-    const range = selection?.rangeCount ? selection.getRangeAt(0) : null
-    const parent = active?.closest('dialog') || document.body
+    const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null
+    const parent = active?.closest('dialog') || document.querySelector('dialog[open]') || document.body
     parent.appendChild(control)
     try {
+      control.focus({ preventScroll: true })
       control.select()
+      control.setSelectionRange(0, value.length)
       return document.execCommand('copy')
     } catch {
       return false

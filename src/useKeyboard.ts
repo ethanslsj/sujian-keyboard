@@ -117,10 +117,16 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     }
   }, [doc.text, settings.keepDraft, incognito, session])
 
-  const before = doc.text.slice(0, doc.start - doc.py.length)
+  const beforeOf = (d: KeyboardFrame) => d.text.slice(0, d.start - d.py.length)
+  const before = beforeOf(doc)
   const englishWord = !incognito && !session?.privateField && !session?.latin && !session?.noSuggestions && language === 'en' && layout === 'letters' && !doc.py && doc.start === doc.end && !hideSuggestions
     ? before.slice(-32).match(/(?:^|[\s(，、。“‘\u3400-\u9fff])([A-Za-z][a-z]{1,25})$/)?.[1] || '' : ''
   const choices = useMemo(() => !incognito && doc.py ? doc.py.startsWith('\\') ? commandChoices(doc.py) : decodeTouch(doc.py, before, words, settings.correct, touch, settings.fuzzy) : [], [doc.py, before, words, settings.correct, settings.fuzzy, extension.revision, incognito, touch])
+  const choicesFor = (d: KeyboardFrame) => {
+    if (incognito || !d.py) return []
+    if (d === doc) return choices
+    return d.py.startsWith('\\') ? commandChoices(d.py) : decodeTouch(d.py, beforeOf(d), words, settings.correct, null, settings.fuzzy)
+  }
   const isFirstChar = (item: Candidate) => item.used < doc.py.length && /^\p{Script=Han}$/u.test(item.text)
   const isWhole = (item: Candidate) => item.used === doc.py.length && item.kind !== 'literal'
   const canFilter = expanded && choices.some(isFirstChar) && choices.some(isWhole)
@@ -145,7 +151,8 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     // can align on the wrong side of repeated letters or a truncated local buffer.
     if (session && mode !== 'restore') {
       const edit = changeBetween(prev, next)
-      if (edit) send(edit.type, session.id, edit)
+      if (edit?.type === 'select') send('select', session.id, edit)
+      else if (edit) send('edit', session.id, edit)
       if (next.text.length > 2048 && !next.py && next.start === next.end && next.start === next.text.length) next = frame(next.text.slice(-256))
     }
     const changed = prev.text !== next.text || prev.py !== next.py
@@ -305,7 +312,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     if (settings.learning && !incognito && item.kind !== 'literal' && item.text.length <= (session ? 8 : 24)) {
       const typed = d.py.slice(0, item.used).replace(/'/g, '')
       learnedWords = remember(words, item.code, item.text)
-      if (item.kind === 'prediction' && typed.length >= 2 && !item.code.startsWith(typed) && item !== choices[0]) {
+      if (item.kind === 'prediction' && typed.length >= 2 && !item.code.startsWith(typed) && item !== choicesFor(d)[0]) {
         learnedWords = remember(learnedWords, typed, item.text)
       }
       if (!rest && d.phrase && combined.text.length <= (session ? 8 : 12)) {
@@ -401,11 +408,13 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       setScript(script === mode ? null : mode)
       return
     }
-    if (doc.py) {
-      const variable = key === 'math' && /^(?:[a-z]|sin|cos|tan|ln|log|lim)$/.test(doc.py)
-      if (variable && settings.latex) apply(templateFrame(splice(doc, '', doc.start - doc.py.length), doc.py.length === 1 ? doc.py : '\\' + doc.py, true))
-      else if (key !== 'lang' && !variable && choices[0]) choose(choices[0])
-      else apply({ ...live.current, py: '' })
+    const d = live.current
+    if (d.py) {
+      const variable = key === 'math' && /^(?:[a-z]|sin|cos|tan|ln|log|lim)$/.test(d.py)
+      const top = choicesFor(d)[0]
+      if (variable && settings.latex) apply(templateFrame(splice(d, '', d.start - d.py.length), d.py.length === 1 ? d.py : '\\' + d.py, true))
+      else if (key !== 'lang' && !variable && top) choose(top)
+      else apply({ ...d, py: '' })
     }
     if (layout === 'math' && key !== 'math') leaveMath()
     lastChoice.current = null
@@ -468,18 +477,20 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       setScript(null)
       if (key === 'space') return
     }
-    if (d.py && hardware && /^[1-9]$/.test(key) && visibleChoices[Number(key) - 1]) {
-      choose(visibleChoices[Number(key) - 1])
+    const liveBefore = beforeOf(d)
+    const currentVisible = d === doc ? visibleChoices : choicesFor(d)
+    if (d.py && hardware && /^[1-9]$/.test(key) && currentVisible[Number(key) - 1]) {
+      choose(currentVisible[Number(key) - 1])
       return
     }
     if (key === 'space') {
       const now = performance.now()
-      const double = !session?.latin && !session?.noSuggestions && settings.doubleSpace && now - lastSpace.current < 360 && /\S $/.test(before) && !doc.py && layout === 'letters'
+      const double = !session?.latin && !session?.noSuggestions && settings.doubleSpace && now - lastSpace.current < 360 && /\S $/.test(liveBefore) && !d.py && layout === 'letters'
       lastSpace.current = now
       if (double) { apply(splice(d, language === 'zh' ? '。' : '. ', d.start - 1)); lastSpace.current = 0; return }
-      if (d.py && visibleChoices[0]) {
-        const mixed = visibleChoices[0].kind === 'literal' && isEnglish(d.py)
-        choose(visibleChoices[0], mixed ? ' ' : '')
+      if (d.py && currentVisible[0]) {
+        const mixed = currentVisible[0].kind === 'literal' && isEnglish(d.py)
+        choose(currentVisible[0], mixed ? ' ' : '')
       } else if (d === doc && english.fix && d.text === skipFix.current && settings.learning && !incognito) {
         // Undo followed by a second space affirms the user's original spelling.
         setWords((old) => remember(old, englishWord.toLowerCase(), englishWord))
@@ -494,8 +505,9 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       return
     }
     if (d.py && key === '\\') {
-      if (choices[0]) choose(choices[0])
-      else apply({ ...live.current, py: '' }, 'merge')
+      const top = choicesFor(d)[0]
+      if (top) choose(top)
+      else apply({ ...d, py: '' }, 'merge')
       editPreedit(0, 0, '\\')
       return
     }
@@ -504,7 +516,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       return
     }
     const chinese = !incognito && language === 'zh' && layout === 'letters'
-    if (hardware && chinese && zhPunctuation[key] && !/[0-9]$/.test(before)) key = zhPunctuation[key]
+    if (hardware && chinese && zhPunctuation[key] && !/[0-9]$/.test(liveBefore)) key = zhPunctuation[key]
     if (layout === 'letters' && shift !== 'off' && !hardware && /^[a-z]$/.test(key)) {
       key = key.toUpperCase()
       if (shift === 'once') setShift('off')
@@ -518,15 +530,16 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       apply(typeSymbol(d, key))
       return
     }
-    if (d.py && choices[0] && !/^[A-Z]$/.test(key)) {
-      const suffix = hardware && chinese && zhPunctuation[key] && !/[0-9]$/.test(before + choices[0].text)
+    const top = d.py ? choicesFor(d)[0] : undefined
+    if (d.py && top && (!/^[A-Z]$/.test(key) || (d.py.length > 1 && top.kind !== 'literal'))) {
+      const suffix = hardware && chinese && zhPunctuation[key] && !/[0-9]$/.test(liveBefore + top.text)
         ? zhPunctuation[key] : key
-      if (/^[()[\]{}⟨⟩（）【】《》“”「」‘’]$/.test(suffix) && choices[0].used >= d.py.length) {
-        choose(choices[0])
+      if (/^[()[\]{}⟨⟩（）【】《》“”「」‘’]$/.test(suffix) && top.used >= d.py.length) {
+        choose(top)
         apply(typeSymbol(live.current, suffix))
         return
       }
-      choose(choices[0], suffix)
+      choose(top, suffix)
       return
     }
     const value = !d.py && (layout === 'math' || shortcut) && key !== '$' ? mathValue(key, settings.latex) : undefined
@@ -550,7 +563,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
         case 'z': history(e.shiftKey); break
         case 'y': history(true); break
         case ' ': press('lang'); break
-        case 'a': select(0, doc.text.length); break
+        case 'a': select(0, live.current.text.length); break
         case 'backspace': erase(true); break
         case 'delete': erase(true, true); break
         default: return
@@ -558,7 +571,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       e.preventDefault()
       return
     }
-    if (key === 'Tab' && doc.text.includes('□')) { e.preventDefault(); apply(nextSlot(live.current, e.shiftKey), 'merge'); return }
+    if (key === 'Tab' && live.current.text.includes('□')) { e.preventDefault(); apply(nextSlot(live.current, e.shiftKey), 'merge'); return }
     if (e.altKey || key === 'Tab') return
     if (live.current.py && !e.shiftKey && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) {
       e.preventDefault()
@@ -566,7 +579,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
       else move(key === 'ArrowLeft' ? -1 : 1)
       return
     }
-    if (key === 'ArrowDown' && doc.py) { if (!expanded) expand(true); e.preventDefault(); return }
+    if (key === 'ArrowDown' && live.current.py) { if (!expanded) expand(true); e.preventDefault(); return }
     if (key === 'ArrowUp' && expanded) { setExpanded(false); e.preventDefault(); return }
     const id = keys[key] || (key.length === 1 ? key : '')
     if (!id) return

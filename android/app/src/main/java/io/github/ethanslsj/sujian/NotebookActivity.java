@@ -17,19 +17,27 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 public final class NotebookActivity extends Activity {
+    private static final int LIGHT_BG = 0xffefefe9, DARK_BG = 0xff121316;
+    private FrameLayout rootView;
     private WebView web;
     private ValueCallback<Uri[]> picker;
     private byte[] exportData;
     private boolean pendingAutomatic;
     private ClipboardHistory clips;
-    private boolean resumed, historyConfigured, historyAllowed, historyOpen;
+    private boolean resumed, windowFocused, historyConfigured, historyAllowed, historyOpen;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         pendingAutomatic = saved != null && saved.getBoolean("pendingAutomatic");
         FrameLayout root = new FrameLayout(this);
+        rootView = root;
+        boolean systemDark = (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        boolean dark = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("dark", systemDark);
+        int bg = dark ? DARK_BG : LIGHT_BG;
+        root.setBackgroundColor(bg);
         root.setFitsSystemWindows(true);
         web = LocalPage.create(this, this::message);
+        web.setBackgroundColor(bg);
         clips = new ClipboardHistory(this, data -> {
             if (!resumed || !historyAllowed || !historyOpen) return;
             if (data.has("paste")) LocalPage.pasteClipInNote(web, data);
@@ -61,13 +69,29 @@ public final class NotebookActivity extends Activity {
         try {
             JSONObject request = new JSONObject(raw);
             switch (request.optString("type")) {
+                case "theme" -> {
+                    boolean dark = request.optBoolean("dark");
+                    getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("dark", dark).apply();
+                    int bg = dark ? DARK_BG : LIGHT_BG;
+                    if (rootView != null) rootView.setBackgroundColor(bg);
+                    if (web != null) web.setBackgroundColor(bg);
+                }
                 case "clipConfig" -> {
                     historyConfigured = true;
                     historyAllowed = request.optBoolean("allowed");
                     historyOpen = request.optBoolean("open");
-                    if (resumed) clips.configure(historyAllowed, historyOpen);
+                    windowFocused = hasWindowFocus();
+                    syncClips();
                 }
-                case "clipAction" -> { if (resumed && historyAllowed) clips.command(request); }
+                case "clipAction" -> {
+                    if (resumed && historyAllowed) {
+                        if (!windowFocused && hasWindowFocus()) {
+                            windowFocused = true;
+                            syncClips();
+                        }
+                        clips.command(request);
+                    }
+                }
                 case "voiceStatus" -> voiceStatus();
                 case "voicePermission" -> {
                     pendingAutomatic = request.optBoolean("automatic") && VoiceInput.sensor(this) != null;
@@ -101,15 +125,37 @@ public final class NotebookActivity extends Activity {
         web.evaluateJavascript("window.sujianVoiceOptions?.({granted:" + granted + ", sensor:" + sensor + ", automatic:" + automatic + "})", null);
     }
 
+    private void syncClips() {
+        if (!resumed || !historyConfigured) return;
+        if (!historyAllowed) {
+            clips.enterPrivate();
+            return;
+        }
+        if (windowFocused) {
+            clips.configure(true, historyOpen, false, false);
+            clips.sync();
+        } else {
+            clips.leave();
+        }
+    }
+
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        if (historyConfigured) clips.configure(historyAllowed, historyOpen);
+        windowFocused = hasWindowFocus();
+        syncClips();
         voiceStatus();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        windowFocused = hasFocus;
+        syncClips();
     }
 
     @Override protected void onPause() {
         resumed = false;
+        windowFocused = false;
         clips.leave();
         super.onPause();
     }

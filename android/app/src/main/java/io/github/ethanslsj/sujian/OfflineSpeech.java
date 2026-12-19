@@ -61,7 +61,11 @@ final class OfflineSpeech implements AutoCloseable {
         try {
             extract(context, stage);
             if (!complete(stage)) throw new IOException("Incomplete model");
-            Files.move(stage.toPath(), installed.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            try {
+                Files.move(stage.toPath(), installed.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException fallback) {
+                Files.move(stage.toPath(), installed.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
             return installed;
         } finally {
             if (stage.exists()) discard(stage);

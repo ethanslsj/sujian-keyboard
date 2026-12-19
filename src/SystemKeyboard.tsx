@@ -36,6 +36,10 @@ function Board({ session }: { session: Session }) {
     if (!subject) return []
     return [...new Set(scienceTerms.filter(term => term.subject === subject).slice(0, 48).map(term => term.text))]
   }, [doc.text, doc.start, language, settings.systemSpeech, session.context, voiceAllowed])
+  useEffect(() => {
+    document.documentElement.style.background = settings.dark ? '#1a1b1f' : '#e3e5ea'
+    send('theme', undefined, { dark: settings.dark })
+  }, [settings.dark])
   useLayoutEffect(() => {
     window.sujianVoice = state => {
       if (state.id === session.id) {

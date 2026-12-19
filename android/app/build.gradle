@@ -82,6 +82,9 @@ android {
             versionNameSuffix '-debug'
         }
         release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (signingFile) signingConfig signingConfigs.release
         }
     }

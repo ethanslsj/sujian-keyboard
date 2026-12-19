@@ -17,6 +17,39 @@ export type Session = {
 export type ClipItem = { key: string; text: string; pinned: boolean }
 export type ClipState = { enabled: boolean; items: ClipItem[]; notice: string }
 export type VoiceState = { id: number; phase: 'idle' | 'permission' | 'preparing' | 'listening' | 'finishing' | 'review' | 'error'; text: string; engine?: 'system' | 'offline'; candidates?: string[] }
+export type HostEdit =
+  | { type: 'select'; start: number; end: number }
+  | { type: 'edit'; left: number; right: number; text: string; start: number; end: number }
+
+export type HostMessages = {
+  theme: { dark: boolean }
+  edit: { left: number; right: number; text: string; start: number; end: number }
+  select: { start: number; end: number }
+  text: { text: string }
+  delete: { word?: boolean } | undefined
+  move: { by: number }
+  action: undefined
+  hide: undefined
+  picker: undefined
+  settings: { microphone?: boolean } | undefined
+  restore: { request: number; expected: string; text: string }
+  clipConfig: { allowed: boolean; open: boolean; pauseCapture: boolean }
+  clipAction: { action: 'enable' | 'disable' | 'clear' | 'delete' | 'pin' | 'paste'; key?: string }
+  clipPaste: { key: string }
+  voiceConfig: { enabled: boolean; system: boolean; language: 'zh-CN' | 'en-US'; bias: string[] }
+  voiceStart: undefined
+  voiceStop: undefined
+  voiceCancel: undefined
+  voiceStatus: undefined
+  voiceDisable: undefined
+  voicePermission: { automatic?: boolean } | undefined
+  voiceSystem: undefined
+  export: { data: string }
+  source: undefined
+}
+
+type OptionalPayloadKeys = { [K in keyof HostMessages]: undefined extends HostMessages[K] ? K : never }[keyof HostMessages]
+type RequiredPayloadKeys = Exclude<keyof HostMessages, OptionalPayloadKeys>
 
 declare global {
   interface Window {
@@ -35,7 +68,9 @@ declare global {
 export const android = typeof window !== 'undefined' && !!window.SujianHost
 export const systemKeyboard = android && location.hash === '#ime'
 
-export function send(type: string, id?: number, data?: Record<string, unknown>) {
+export function send<K extends OptionalPayloadKeys>(type: K, id?: number, data?: Exclude<HostMessages[K], undefined>): void
+export function send<K extends RequiredPayloadKeys>(type: K, id: number | undefined, data: HostMessages[K]): void
+export function send(type: keyof HostMessages, id?: number, data?: Record<string, unknown>) {
   window.SujianHost?.post(JSON.stringify({ type, id, ...data }))
 }
 
@@ -44,7 +79,7 @@ function committed(doc: Frame) {
   return { text: doc.text.slice(0, start) + doc.text.slice(doc.end), start, end: start }
 }
 
-export function changeBetween(previous: Frame, next: Frame) {
+export function changeBetween(previous: Frame, next: Frame): HostEdit | null {
   const old = previous.py ? committed(previous) : previous
   const current = next.py ? committed(next) : next
   if (old.text === current.text) {

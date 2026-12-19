@@ -226,3 +226,40 @@ test('desktop, phone, narrow phone, landscape and dark mode have no overflow', a
   await page.getByRole('button', {name:'深色模式'}).click()
   await expect(page.locator('.app')).toHaveClass(/dark/)
 })
+test('settings dark toggle, Escape panel back-step, wordbook refocus and candidate bar UX', async ({ page }) => {
+  await page.getByRole('button', { name: '键盘设置' }).click()
+  const darkSwitch = page.getByRole('switch', { name: '深色外观' })
+  await expect(darkSwitch).toHaveAttribute('aria-checked', 'false')
+  await darkSwitch.click()
+  await expect(darkSwitch).toHaveAttribute('aria-checked', 'true')
+  await expect(page.locator('.app')).toHaveClass(/dark/)
+
+  await page.getByRole('button', { name: /个人词库/ }).click()
+  await expect(page.getByRole('heading', { name: '个人词库', exact: true })).toBeVisible()
+  const wordInput = page.getByRole('textbox', { name: '词条', exact: true })
+  await wordInput.fill('测试词条')
+  await page.getByRole('textbox', { name: '拼音', exact: true }).fill('ceshicitiao')
+  await page.getByRole('button', { name: '添加词条' }).click()
+  await expect(wordInput).toBeFocused()
+
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('heading', { name: '键盘设置', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('dialog.panel')).not.toBeVisible()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await editor(page).pressSequentially('shi')
+  const bar = page.getByRole('region', { name: '候选栏' })
+  await expect(bar).toBeVisible()
+  const expand = bar.getByRole('button', { name: '展开候选词' })
+  await expect(expand).toHaveAttribute('aria-expanded', 'false')
+
+  const scroller = page.locator('.candidates')
+  await scroller.hover()
+  await page.mouse.wheel(0, 120)
+  await expect.poll(() => scroller.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+
+  await expand.click()
+  await expect(bar.getByRole('button', { name: '收起候选词' })).toHaveAttribute('aria-expanded', 'true')
+})
+

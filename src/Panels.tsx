@@ -7,7 +7,7 @@ import { copyText } from './text'
 import type { KeyboardController } from './useKeyboard'
 import './panels.css'
 import { extensionMeta, loadExtension, removeExtension, useExtension } from './extension'
-import { coreWordCount, scienceTerms } from './ime'
+import { getCoreWordCount, scienceTerms } from './ime'
 import { android, send } from './android'
 import { clipLimit } from './Clipboard'
 
@@ -21,6 +21,7 @@ interface PanelProps {
   preferences: Prefs
   input: KeyboardController
   notify: (text: string) => void
+  onClipboard?: (text: string) => void
 }
 
 function Toggle({ title, hint, name, prefs }: { title: string; hint?: string; name: keyof Preferences; prefs: Prefs }) {
@@ -69,6 +70,7 @@ function WordBook({ prefs }: { prefs: Prefs }) {
   const term = filter.trim().toLowerCase()
   const found = term ? words.filter(word => word.text.toLowerCase().includes(term) || word.code.includes(term)) : words
   const file = useRef<HTMLInputElement>(null)
+  const wordInput = useRef<HTMLInputElement>(null)
 
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -79,6 +81,7 @@ function WordBook({ prefs }: { prefs: Prefs }) {
     setText('')
     setPy('')
     setStatus('已添加到词库')
+    wordInput.current?.focus()
   }
 
   function download() {
@@ -109,7 +112,7 @@ function WordBook({ prefs }: { prefs: Prefs }) {
   return (
     <>
       <div className="dictionary-pack">
-        <strong>基础词库 · {(coreWordCount / 10000).toFixed(1)} 万条</strong>
+        <strong>基础词库 · {(getCoreWordCount() / 10000).toFixed(1)} 万条</strong>
         <p>含微积分、高等代数和物理共 {scienceTerms.length} 条专业词。试试 xxkjian（线性空间）、echjfen（二重积分）。</p>
         <strong>扩展词库 · +{(extensionMeta.count / 10000).toFixed(1)} 万条</strong>
         <p>补充日常用语、专业词汇和生僻字。{android ? '随安装包提供，系统键盘与笔记共用。' : `约 ${(extensionMeta.bytes / 1048576).toFixed(1)} MiB，按需下载并保存在本机。只下载词库文件，不上传输入内容。`}</p>
@@ -122,7 +125,7 @@ function WordBook({ prefs }: { prefs: Prefs }) {
       <h3>个人词库与快捷短语</h3>
       <p className="panel-note">自定义词条优先显示。可导入两版键盘的词库和素键的快捷短语，最多保留 5000 条。</p>
       <form className="add-word" onSubmit={add}>
-        <input aria-label="词条" required placeholder="词条或短语" maxLength={60} value={text} onChange={(e) => setText(e.target.value)} />
+        <input ref={wordInput} aria-label="词条" required placeholder="词条或短语" maxLength={60} value={text} onChange={(e) => setText(e.target.value)} />
         <input aria-label="拼音" required placeholder="拼音或简写" maxLength={64} autoCapitalize="off" autoCorrect="off" value={py} onChange={(e) => setPy(e.target.value)} />
         <button type="submit" aria-label="添加词条" className="primary"><Plus size={21} /></button>
       </form>
@@ -164,9 +167,11 @@ const tools = {
   计算: { apply: calculate, info: '计算选中的表达式或最后一行，支持四则运算、乘方、根号和常用函数。默认使用弧度。' },
 }
 
-function Assistant({ input, close, notify }: { input: KeyboardController; close: () => void; notify: (text: string) => void }) {
+function Assistant({ input, close, notify, onClipboard }: { input: KeyboardController; close: () => void; notify: (text: string) => void; onClipboard?: (text: string) => void }) {
   const [tab, setTab] = useState<keyof typeof tools>('排版')
   const [copied, setCopied] = useState(false)
+  const copyTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
   const { text, start, end } = input.doc
   const calculation = tab === '计算'
   const original = text.slice(start, end) || (calculation ? text.trim().split('\n').pop() || '' : text)
@@ -176,7 +181,7 @@ function Assistant({ input, close, notify }: { input: KeyboardController; close:
     <>
       <div className="tool-tabs flex items-center">
         {(Object.keys(tools) as (keyof typeof tools)[]).map((name) => (
-          <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); setCopied(false) }}>{name}</button>
+          <button key={name} aria-pressed={tab === name} onClick={() => { window.clearTimeout(copyTimer.current); setTab(name); setCopied(false) }}>{name}</button>
         ))}
       </div>
       <p className="panel-note">{tools[tab].info}</p>
@@ -186,7 +191,12 @@ function Assistant({ input, close, notify }: { input: KeyboardController; close:
       <p className="panel-note flex items-center gap-1.5"><LockKeyhole size={14} />{same ? '无需修改' : '仅在本地处理'} · {start !== end ? '选中内容' : calculation ? '最后一行' : '全部内容'}</p>
       <div className="dialog-buttons flex justify-end gap-3">
         <button className="secondary" disabled={!output} onClick={async () => {
-          if (await copyText(output)) setCopied(true)
+          if (await copyText(output)) {
+            onClipboard?.(output)
+            window.clearTimeout(copyTimer.current)
+            setCopied(true)
+            copyTimer.current = window.setTimeout(() => setCopied(false), 2000)
+          }
           else { close(); notify('复制失败，请检查剪贴板权限') }
         }}>{copied ? <Check size={17} /> : <Copy size={17} />}{copied ? '已复制' : '复制'}</button>
         <button className="primary" disabled={!output || same} onClick={() => {
@@ -216,7 +226,7 @@ const tips = [
   android ? ['系统键盘', '在首页启用并选择素键。地球图标切换输入法，盾牌可在当前输入框暂停学习并停用个人词库，齿轮打开设置。密码框只直接输入，不学习词条。'] : ['放到主屏幕', '通过 HTTPS 打开后，在支持安装的手机浏览器中选择“添加到主屏幕”。网页剪贴板仅保存在当前页面，刷新后清空。'],
 ] as const
 
-export default function Panels({ panel, setPanel, preferences, input, notify }: PanelProps) {
+export default function Panels({ panel, setPanel, preferences, input, notify, onClipboard }: PanelProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [stack, setStack] = useState<Screen[]>([])
   const close = () => setPanel(null)
@@ -235,7 +245,7 @@ export default function Panels({ panel, setPanel, preferences, input, notify }: 
   }, [])
 
   return (
-    <dialog ref={dialog} className="panel" aria-labelledby="panel-title" onCancel={(e) => { e.preventDefault(); close() }}
+    <dialog ref={dialog} className="panel" aria-labelledby="panel-title" onCancel={(e) => { e.preventDefault(); if (stack.length) back(); else close() }}
       onClick={(e) => { if (e.target === e.currentTarget) close() }}>
       <div className="panel-inner">
         <div className="panel-heading flex items-center gap-2">
@@ -248,7 +258,8 @@ export default function Panels({ panel, setPanel, preferences, input, notify }: 
           {panel === 'settings' && <>
             {android && <BreathInput />}
             {android && toggle('systemSpeech', '优先使用系统语音识别', '支持中英文与语境提示；系统服务可能通过网络处理语音')}
-            <h3>按键反馈</h3>
+            <h3>外观与反馈</h3>
+            {toggle('dark', '深色外观', '同步应用于笔记本与系统键盘')}
             {toggle('haptics', '触感反馈', '在支持振动的设备上生效')}
             {toggle('sound', '按键音')}
             {toggle('preview', '按键放大')}
@@ -269,7 +280,7 @@ export default function Panels({ panel, setPanel, preferences, input, notify }: 
           </>}
           {panel === 'dictionary' && <WordBook prefs={preferences} />}
           {panel === 'guide' && tips.map(([name, description]) => <div key={name} className="tip"><strong>{name}</strong><p className="panel-note">{description}</p></div>)}
-          {panel === 'assistant' && <Assistant input={input} close={close} notify={notify} />}
+          {panel === 'assistant' && <Assistant input={input} close={close} notify={notify} onClipboard={onClipboard} />}
         </div>
       </div>
     </dialog>

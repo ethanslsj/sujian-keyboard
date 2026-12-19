@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 import { flushSync } from 'react-dom'
+import { alternateNotes } from './layouts'
 import type { Preferences } from './preferences'
 import type { KeyboardController } from './useKeyboard'
 import { touchEvidence } from './spatial'
@@ -30,17 +31,53 @@ function queueLetter(button: HTMLButtonElement) {
   }
 }
 
+type LetterBox = { key: string; x: number; y: number; width: number; height: number }
+type BoardCache = {
+  keys: LetterBox[]
+  rects: WeakMap<HTMLButtonElement, { left: number; top: number; width: number; height: number }>
+  first: HTMLButtonElement
+}
+const boardGeometry = new WeakMap<Element, BoardCache>()
+
+function readBoardGeometry(board: Element): BoardCache | undefined {
+  const letters = board.querySelectorAll<HTMLButtonElement>('.letter')
+  if (!letters.length) return
+  const rects = new WeakMap<HTMLButtonElement, { left: number; top: number; width: number; height: number }>()
+  const keys: LetterBox[] = []
+  for (const letter of letters) {
+    const rect = letter.getBoundingClientRect()
+    rects.set(letter, { left: rect.left, top: rect.top, width: rect.width, height: rect.height })
+    keys.push({ key: letter.dataset.key!, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height })
+  }
+  const cache: BoardCache = { keys, rects, first: letters[0] }
+  boardGeometry.set(board, cache)
+  if (typeof ResizeObserver !== 'undefined') {
+    let initial = true
+    const ro = new ResizeObserver(() => {
+      if (initial) { initial = false; return }
+      boardGeometry.delete(board)
+      ro.disconnect()
+    })
+    ro.observe(board)
+  }
+  return cache
+}
+
 function letterEvidence(button: HTMLButtonElement, x: number, y: number) {
   const hit = button.getBoundingClientRect()
   // In the center of a key even the nearest neighbor is below decodeTouch's threshold.
   if (Math.abs(x - hit.left - hit.width / 2) < hit.width * .24 &&
       Math.abs(y - hit.top - hit.height / 2) < hit.height * .24) return
-  const letters = button.closest('.keyboard')?.querySelectorAll<HTMLButtonElement>('.letter')
-  if (!letters) return
-  return touchEvidence(x, y, Array.from(letters, letter => {
-    const rect = letter.getBoundingClientRect()
-    return { key: letter.dataset.key!, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height }
-  }))
+  const board = button.closest('.keyboard')
+  if (!board) return
+  let cache = boardGeometry.get(board)
+  const ref = cache?.first.isConnected ? cache.rects.get(button) : undefined
+  if (!ref || Math.abs(ref.left - hit.left) >= 0.5 || Math.abs(ref.top - hit.top) >= 0.5 ||
+      Math.abs(ref.width - hit.width) >= 0.5 || Math.abs(ref.height - hit.height) >= 0.5) {
+    cache = readBoardGeometry(board)
+  }
+  if (!cache) return
+  return touchEvidence(x, y, cache.keys)
 }
 
 let audio: AudioContext | undefined
@@ -74,6 +111,7 @@ interface KeyProps {
   kind?: 'modifier' | 'return' | 'plain' | 'preedit-arrow'
   children?: ReactNode
   hint?: string
+  subHint?: string
   input: KeyboardController
   settings: Preferences
   selected?: boolean
@@ -82,8 +120,8 @@ interface KeyProps {
   className?: string
 }
 
-export function Key({ id, label, input, settings, popup, hint, children, className, selected, options = [], unit = 1, kind }: KeyProps) {
-  if (input.session?.secret) options = []
+export function Key({ id, label, input, settings, popup, hint, subHint, children, className, selected, options = [], unit = 1, kind }: KeyProps) {
+  if (input.session?.secret) { options = []; subHint = undefined }
   const [pressed, setPressed] = useState(false)
   const [alternate, setAlternate] = useState(-1)
   const [menuX, setMenuX] = useState(0)
@@ -234,13 +272,13 @@ export function Key({ id, label, input, settings, popup, hint, children, classNa
       onClick={(e) => { if (!e.detail && performance.now() - lastPointerUp.current > 480) { feedback(settings); input.press(id, false, undefined, kind === 'plain') } }}
     >
       <span className="cap">
-        {hint && <span className="hint" aria-hidden>{hint}</span>}
+        {(hint || subHint) && <span className="hint" aria-hidden>{hint || subHint}</span>}
         <span className="legend">{children ?? id}</span>
       </span>
       {preview && <span aria-hidden className="key-preview">{popup}</span>}
       {alternate !== -1 && (
         <span aria-hidden className="alternates" style={{ marginLeft: menuX }}>
-          {options.map((s, i) => <span key={s} style={{ width: gesture.current.optionWidth }} className={i === alternate ? 'on' : ''}>{s}</span>)}
+          {options.map((s, i) => <span key={s} data-note={alternateNotes[s]} style={{ width: gesture.current.optionWidth }} className={i === alternate ? 'on' : ''}>{s}</span>)}
         </span>
       )}
     </button>

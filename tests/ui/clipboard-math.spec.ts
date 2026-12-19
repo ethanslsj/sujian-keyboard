@@ -151,3 +151,34 @@ test('history pauses during incognito and stays out of the way during pinyin com
   await open(page)
   await expect(rows(page)).toHaveText(['normal'])
 })
+
+test('copies from Input Assistant and Preview mode are recorded in web clipboard history', async ({ page }) => {
+  // Stub clipboard.writeText inside the page so the host clipboard is never touched.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: () => Promise.resolve() },
+    })
+  })
+  await enable(page)
+  await clipboard(page, 'paste', 'x^2 + pi')
+
+  // 1. Copy from Input Assistant (排版 -> x² + π)
+  await button(page, '输入助手').click()
+  await page.locator('dialog.panel').getByRole('button', { name: '复制', exact: true }).click()
+  await button(page, '关闭').click()
+
+  // 2. Copy selection inside Preview mode (排版预览)
+  await button(page, '排版预览').click()
+  await page.locator('.formatted-note').evaluate(el => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    const node = walker.nextNode()!
+    const text = node.textContent || ''
+    getSelection()!.setBaseAndExtent(node, 0, node, text.length)
+    el.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true }))
+  })
+  await button(page, '笔记').click()
+
+  await open(page)
+  await expect(rows(page)).toHaveText(['x^2 + pi', 'x² + π'])
+})
