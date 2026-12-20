@@ -37,8 +37,9 @@ try {
         $offset = [array]::IndexOf($platforms, $abi)
         if ($offset -lt 0 -or !$seen.Add($abi) -or $element.versionName -ne $version -or $element.versionCode -ne ($baseCode + $offset)) { throw "Unexpected APK metadata for $abi" }
         $fileName = "Sujian-$version-$abi.apk"
-        $verification = & $signer verify --verbose --print-certs $sourceApk 2>&1
-        if ($LASTEXITCODE -ne 0 -or ($verification -join "`n") -notmatch 'd7cd8c525a19dc974ec34b626c529c70aae7ee9ec4093b582fb12cc25b876fe3') { throw "APK signature does not match the established release certificate: $($element.outputFile)" }
+        $verification = & $signer verify --verbose --min-sdk-version 23 --print-certs $sourceApk 2>&1
+        $verificationText = ($verification -join [Environment]::NewLine)
+        if ($LASTEXITCODE -ne 0 -or $verificationText -notmatch 'd7cd8c525a19dc974ec34b626c529c70aae7ee9ec4093b582fb12cc25b876fe3' -or $verificationText -notmatch 'Verified using v1 scheme \(JAR signing\): true' -or $verificationText -notmatch 'Verified using v2 scheme \(APK Signature Scheme v2\): true') { throw "APK signature does not include the established certificate and v1/v2 schemes: $($element.outputFile)" }
         Copy-Item -LiteralPath $sourceApk -Destination (Join-Path $target $fileName)
         $digest = (Get-FileHash -LiteralPath $sourceApk -Algorithm SHA256).Hash.ToLowerInvariant()
         $checksums.Add("$digest  $fileName")

@@ -73,6 +73,9 @@ android {
                 storePassword System.getenv('SUJIAN_STORE_PASSWORD')
                 keyAlias 'sujian'
                 keyPassword System.getenv('SUJIAN_STORE_PASSWORD')
+                // Keep the JAR certificate for installers that do not inspect only APK Signature Scheme v2.
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
