@@ -2,7 +2,7 @@
 
 一把可以在 Android 的聊天框、笔记和搜索栏里使用的中文键盘。灰白键面配蓝色首选词，数理模式固定显示常用运算符和括号。拼音、英文、数理和默认普通话听写都可离线使用，也可选择 Android 系统中英文语音识别。
 
-**[下载素键 2.8.0 · ARM64 手机](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.8.0/Sujian-2.8.0-arm64-v8a.apk)**　[通用 APK](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.8.0/Sujian-2.8.0-universal.apk)　[全部安装包和发布说明](https://github.com/ethanslsj/sujian-keyboard/releases/tag/v2.8.0)　[SHA-256 校验文件](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.8.0/SHA256SUMS-2.8.0.txt)　[报告问题](https://github.com/ethanslsj/sujian-keyboard/issues)
+**[下载素键 2.10.0 · ARM64 手机](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.10.0/Sujian-2.10.0-arm64-v8a.apk)**　[通用 APK](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.10.0/Sujian-2.10.0-universal.apk)　[全部安装包和发布说明](https://github.com/ethanslsj/sujian-keyboard/releases/tag/v2.10.0)　[SHA-256 校验文件](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.10.0/SHA256SUMS-2.10.0.txt)　[报告问题](https://github.com/ethanslsj/sujian-keyboard/issues)
 
 多数近年的 Android 手机可选 ARM64 版。拿不准设备架构就选通用版。每个安装包都包含完整的离线词库和普通话听写模型，只需安装一个。浏览器的网页输入框保留剪贴板、学习和语音工具，密码及系统明确标记为私密的输入框除外。
 

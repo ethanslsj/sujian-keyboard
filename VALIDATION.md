@@ -6,6 +6,7 @@
 - Android 15（API 35、x86_64）只读模拟器，使用独立测试编辑器点击键盘。正式签名 2.9.1 → 2.10.0 覆盖升级后，系统仍选用素键。同样输入 `jintiandtianqihenhao` 再按空格，结果从「今天天气很好」变为「今天的天气很好」。另验证 `zheshiwozuotianmaidshu`、`xxkjiandeweishu`、`wojuedezheshiyigehenzhongyaodwenti` 整句上屏。`jioiti` 的第三个候选为 `ji'pi'ti`，点击后再打 `ma`，应用输入框始终为空，按空格才上屏。未在实体手机上复测。
 - `npm run check`、49 项核心测试、80 项 Playwright 测试、`npm run test:terms` 通过。`npm run benchmark` 的 85 条手写用例中首选命中 83 条，前五 85 条。`node tests/correction-bench.mjs` 的九类错拼在两套词库的首选命中率与 2.9.1 相同；扩展词库换位前三从 95.9% 到 96.2%（370 条）。正常输入首位纠错标记仍为 1/190，逐键前缀基础 6/1293、扩展 3/1293。仅用于固定样例回归，不代表日常输入准确率。
 - Android Release Lint 0 个错误、4 个警告。五个 APK 的版本号、正式签名和 SHA-256 校验通过，逐个核对内置 `index.html` 与网页构建一致。
+- 发布后从 GitHub 公开链接重新下载 5 个 APK 和校验文件，6 个文件的 SHA-256 均与本地一致。另在 Android 15（API 35、x86_64）只读模拟器中，使用正式版 2.9.1 的「检查更新」发现 2.10.0，下载并校验通过后，经系统安装器确认升级至 210004。默认输入法仍为素键，再次检查显示「暂无更新」。
 
 ## 2.9.1 主页面更新（2026-12-25）
 
