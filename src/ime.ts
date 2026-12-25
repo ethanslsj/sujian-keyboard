@@ -5,7 +5,7 @@ import hints from './data/hints.txt?raw'
 import { abbreviations, mathAliases, mixedTerms, supplement } from './data/vocabulary'
 import { isEnglish, pinyinRepairs, variations } from './spelling'
 import { codeFor, contextLimit, strengthOf, today, type PersonalPair, type PersonalWord } from './preferences'
-import syllableList from './data/syllables.txt?raw'
+import { respellings, syllables } from './respell'
 import { PINYIN_DICT, ZH_NEXT_WORDS } from './legacy/pinyinDict'
 import { mathPairs } from './data/math-pairs'
 import { commonPairs } from './data/offline-model'
@@ -292,7 +292,6 @@ export function predictNext(before: string, pairs = emptyPairs, words = emptyWor
   return [...result].slice(0, 6)
 }
 
-const syllables = new Set(syllableList.trim().split(/\s+/))
 // Index omitted initials by the remainder of a real syllable. Only try gaps
 // whose untouched prefix and suffix can both be segmented as pinyin.
 const initialsByRemainder = new Map<string, string[]>()
@@ -823,7 +822,97 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
   }
 }
 
-function decodeCandidates(raw: string, before: string, personal: PersonalWord[], correct: boolean, fuzzy: boolean): Candidate[] {
+// A standalone d can be the initial of 的, not a stray key. Read the two
+// sides separately so a mixed abbreviation or an unfinished final syllable
+// need not itself be a dictionary phrase with the particle. Only the outer
+// decoder tries a split; fragments never split again.
+function modifierReading(code: string, before: string, personal: PersonalWord[], correct: boolean, paths: Path[], lead: Candidate) {
+  const han = /^\p{Script=Han}+$/u
+  const best = paths[code.length]
+  const read = (part: string, left: string, repair = false) => {
+    const results = decodeCandidates(part, left, personal, repair, false, false)
+    return results.find(item => item.used === part.length && han.test(item.text)
+      && (!item.kind || item.kind === 'correction' || (item.kind === 'prediction'
+        && (item.code.startsWith(part) || abbreviates(part, item.code, item.text.length)?.whole))))
+  }
+  // Bound fragment work even on strings of repeated initials. A vowel after
+  // d belongs to its syllable (dao, dian, du, ...), never to a shortened de.
+  const sites = [...code.matchAll(/de|d(?![aeiouv])/g)].slice(-2)
+  for (const site of sites.reverse()) {
+    const i = site.index!, end = i + site[0].length, short = site[0] === 'd'
+    const head = code.slice(0, i), rest = code.slice(end)
+    if (i === 0 && !/\p{Script=Han}$/u.test(before)) continue
+    if (i === 1 || (short && isKnownEnglishInput(code.slice(i))) || (!short && /^(ng|i)/.test(rest))) continue
+    // Leave intact words such as 觉得, 得到, 德国 and longer syllables like deng alone.
+    if (!short && paths[end] && !paths[end].text.endsWith('的')) continue
+    if (best && han.test(best.text)) {
+      // A repair elsewhere in the sentence may still be valuable. Intervene
+      // only when it drops an actual particle from the unedited path.
+      if (short || lead.kind !== 'correction' || !paths[end] || !best.text.startsWith(paths[end].text)
+          || lead.text.split('的').length >= best.text.split('的').length) continue
+    }
+    if (rest && isKnownEnglishInput(rest) && !lookup(rest)) continue
+    let left: Pick<Candidate, 'text' | 'code' | 'kind'> | undefined = paths[i] && { text: paths[i].text, code: head }
+    if (!left) {
+      if (head.length > 32) continue
+      const mixed = read(head, before)
+      if (mixed && abbreviates(head, mixed.code, mixed.text.length)?.whole) left = mixed
+      else {
+        const repaired = correct && repairLattice?.code === code && repairLattice.before === before
+          && repairLattice.revision === revision && repairLattice.beams[i]?.[0]
+        if (!repaired || !repaired.edits || repaired.key.startsWith(head)) continue
+        left = { text: repaired.text, code: repaired.key, kind: 'correction' }
+      }
+    }
+    if (i && (!han.test(left.text) || left.text.endsWith('的'))) continue
+    const prefix: Candidate = {
+      text: !short && paths[end] ? paths[end].text : left.text + '的',
+      code: left.code + 'de', used: end, kind: left.kind ?? (short ? 'prediction' : undefined),
+    }
+    if (best?.text.startsWith(prefix.text)) return { full: { text: best.text, code, used: code.length }, prefix }
+    if (lead.kind === 'correction' && lead.text.startsWith(prefix.text) && lead.code.startsWith(prefix.code)
+        && lead.code.length >= code.length && lead.text.length > prefix.text.length) return { prefix }
+    if (!rest) return { full: prefix, prefix }
+    const context = before + prefix.text
+    let right = read(rest, context)
+    if (correct && rest.length >= 4 && rest.length <= 16 && /[aeiouv]/.test(rest)
+        && (!right || (right.kind === 'prediction' && !right.code.startsWith(rest)))) {
+      right = read(rest, context, true) ?? right
+    }
+    if (right?.text.startsWith('的')) continue
+    if (!right) return { prefix }
+    const full: Candidate = {
+      text: prefix.text + right.text, code: prefix.code + right.code, used: code.length,
+      kind: right.kind === 'correction' ? right.kind : prefix.kind ?? right.kind,
+    }
+    return { full, prefix }
+  }
+}
+
+// A full path beats a literal or an accidental Latin bridge (mai+d → maid).
+// Preserve strong whole-word repairs and competing mixed spellings otherwise.
+function preferModifier(code: string, before: string, prefix: Candidate, full: Candidate, lead: Candidate) {
+  if (lead.kind === 'literal' || /[a-z]/i.test(lead.text)) return true
+  if (lead.kind === 'correction' && full.code === code) return true
+  const possessive = /[我你他她它您谁]的$/.test(before + prefix.text)
+  const hasContext = prefix.text === '的' && /\p{Script=Han}$/u.test(before)
+  if (prefix.text.length < 3 && !possessive && !hasContext) return false
+  if (lead.kind === 'prediction') return !lead.code.startsWith(code) && !abbreviations[code]
+  if (lead.kind !== 'correction') return false
+  const head = prefix.code.slice(0, -2)
+  const short = code[prefix.used - 1] === 'd'
+  const dropped = lead.code === head + full.code.slice(prefix.code.length)
+  if (dropped && full.kind !== 'correction') return true
+  const lostHead = prefix.kind === 'prediction' && head.length > prefix.used
+    && lead.code.length < code.length && lead.text.length > 2
+  if (!short && lostHead) return true
+  const exactTail = full.code === prefix.code + code.slice(prefix.used)
+  if (short && possessive && exactTail && prefix.used < code.length && !lead.text.includes('的')) return true
+  if (lookup(lead.code)?.some(w => w.text === lead.text)) return false
+  return lostHead || dropped || (!lead.text.includes('的') && (full.kind === 'correction' || short))
+}
+
+function decodeCandidates(raw: string, before: string, personal: PersonalWord[], correct: boolean, fuzzy: boolean, outer = true): Candidate[] {
   const code = raw.replace(/'/g, '')
   const length = code.length
   const literal: Candidate = { text: raw, used: raw.length, code, kind: 'literal' }
@@ -1108,7 +1197,7 @@ function decodeCandidates(raw: string, before: string, personal: PersonalWord[],
   const hasTextContinuation = (text: string) => predictions.some(item => item.key.startsWith(code)
     && item.key.length > length && item.key.length <= length + 3 && item.text.startsWith(text))
   let sentenceRepair: RepairPath | undefined
-  if (correct && !cuts.length && !english && !knownEnglish && length >= 4 && length <= 40 && (!exact.length || exact[0].weight < 7) && length <= 32 && !possessiveEnglish && !/[a-z]/i.test(best?.text ?? '')) {
+  if (outer && correct && !cuts.length && !english && !knownEnglish && length >= 4 && length <= 32 && (!exact.length || exact[0].weight < 7) && !possessiveEnglish && !/[a-z]/i.test(best?.text ?? '')) {
     type Repair = RepairPath
     // Each key extends the previous input, so earlier positions of the lattice are reused.
     const reuse = repairLattice && repairLattice.before === before && repairLattice.revision === revision && code.startsWith(repairLattice.code)
@@ -1330,11 +1419,59 @@ function decodeCandidates(raw: string, before: string, personal: PersonalWord[],
   predictions.filter((p) => !best || p.whole).forEach(addPrediction)
   if (best) mixed.forEach(addPrediction)
   if (!seen.has(raw)) list.splice(Math.min(8, list.length), 0, literal)
+  if (!outer) return list
+  let modifier: ReturnType<typeof modifierReading>
+  const lead = list[0]
+  if (!cuts.length && !knownEnglish && !exact.length && !shorthand.length && !alias && length >= 3 && code.includes('d')
+      && !termSubjects.has(lead.text) && (!mixed.some(item => item.text === lead.text)
+        || /^(wo|ni|ta)d/.test(code) || (code.startsWith('d') && /\p{Script=Han}$/u.test(before)))) {
+    modifier = modifierReading(code, before, personal, correct, paths, lead)
+    if (modifier) {
+      const { full, prefix } = modifier
+      const place = (item: Candidate, at: number) => {
+        const index = list.findIndex(other => other.text === item.text)
+        if (index >= 0) {
+          at = Math.min(index, at)
+          list.splice(index, 1)
+        }
+        list.splice(Math.min(at, list.length), 0, item)
+      }
+      // Do not displace a normal full reading or a coherent ongoing completion.
+      // A prefix is selectable without consuming any of the following keys.
+      if (full) {
+        const prefer = preferModifier(code, before, prefix, full, lead)
+        place(full, prefer ? 0 : 1)
+      }
+      if (prefix.used < length && (!best || !best.text.startsWith(prefix.text))) place(prefix, 2)
+    }
+  }
   // Offer the repaired spelling itself, so a partial repair can be finished by picking words as usual.
-  const fix = list.find(item => item.kind === 'correction' && item.used === raw.length)
+  const fix = modifier?.full?.kind === 'prediction' && list[0].kind !== 'correction' ? undefined
+    : list.find(item => item.kind === 'correction' && item.used === raw.length)
   if (fix && !cuts.length && fix.code !== code && /^[a-z]+$/.test(fix.code)) {
     const spelled = spell(fix.code, fix.text.length)
     if (spelled) list.splice(Math.min(Math.max(list.indexOf(fix) + 1, 2), list.length), 0, { text: fix.code, label: spelled, code: fix.code, used: raw.length, kind: 'respell' })
+  }
+  // A plausible spelling need not have a whole Han entry (names, initials read
+  // aloud, new terms). Keep the original word-backed option and at most two
+  // spelling choices in total. Explicit separators preserve the chosen reading.
+  const abbreviatedDe = modifier && code[modifier.prefix.used - 1] === 'd'
+  if (correct && !abbreviatedDe && modifier?.full?.kind !== 'prediction' && !cuts.length && !knownEnglish && !exact.length && !best && !custom && !shorthand.length
+      && !mixed.length && !hasNormalContinuation && !abbreviations[code] && !mathAliases[code]) {
+    const shown = list.find(item => item.kind === 'respell')
+    let remaining = shown ? 1 : 2
+    const alternatives = respellings(code)
+    for (const option of alternatives) {
+      if (option.cost > alternatives[0].cost + .4) break
+      if (option.code === shown?.code || seen.has(option.label)) continue
+      if (modifier && !option.code.startsWith(modifier.prefix.code)) continue
+      const at = shown && !lookup(shown.code) && alternatives.some(other => other.code === shown.code && other.cost > option.cost)
+        ? list.indexOf(shown) : 3 + (shown ? 0 : 2 - remaining)
+      list.splice(Math.min(list.length, at), 0, {
+        text: option.label, label: option.label, code: option.code, used: raw.length, kind: 'respell',
+      })
+      if (!--remaining) break
+    }
   }
   // A learned phrase that the input only begins goes second, after the reading of what was typed.
   for (const { word } of started.reverse()) {

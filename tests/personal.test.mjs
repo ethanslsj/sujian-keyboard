@@ -279,3 +279,91 @@ test('extended dictionary keeps coherent prefixes and whole-word repairs', () =>
     ]) assert.equal(top(raw), expected, raw)
   } finally { installExtension('') }
 })
+
+const { respellings } = await vite.ssrLoadModule('/src/respell.ts')
+
+test('syllables alone can repair a slip, an omission, a repeat or a boundary swap', () => {
+  for (const [raw, label] of [
+    ['jioiti', "ji'pi'ti"], ['zhogti', "zhong'ti"], ['jippiti', "ji'pi'ti"],
+    ['jiipti', "ji'pi'ti"], ['nihoa', "ni'hao"], ['jioitibba', "ji'pi'ti'ba"],
+  ]) assert.equal(respellings(raw)[0]?.label, label, raw)
+  for (const raw of ['nihao', 'jipiti', 'shuxuefenx', 'jintia', "ji'pi'ti", 'x'.repeat(60)]) {
+    assert.deepEqual(respellings(raw), [], raw)
+  }
+})
+
+function checkSpellingOptions() {
+  for (const [raw, label] of [['jioiti', "ji'pi'ti"], ['jioitibba', "ji'pi'ti'ba"], ['wodejioiti', "wo'de'ji'pi'ti"]]) {
+    const list = candidates(raw, '', [], true)
+    const options = list.filter(item => item.kind === 'respell')
+    const key = label.replaceAll("'", '')
+    assert.ok(options.length <= 2 && options.length === new Set(options.map(item => item.code)).size)
+    assert.ok(list.slice(0, 4).some(item => item.kind === 'respell' && item.label === label && item.code === key && item.used === raw.length), raw)
+    assert.ok(list.some(item => item.kind === 'literal' && item.text === raw))
+    assert.ok(!candidates(raw, '', [], false).some(item => item.kind === 'respell'))
+  }
+  for (const raw of ["ji'pi'ti", 'nihao', 'python', 'wodemail', 'xxkjian', 'wozaiyongpythonbiancheng']) {
+    assert.ok(!candidates(raw, '', [], true).some(item => item.kind === 'respell'), raw)
+  }
+}
+
+function checkModifiers() {
+  for (const particle of ['d', 'de']) {
+    for (const [head, tail, text] of [
+      ['woxihuan', 'yanse', '我喜欢的颜色'], ['jintian', 'tianqihenhao', '今天的天气很好'],
+      ['zheshiwozuotianmai', 'shu', '这是我昨天买的书'], ['zheshiwoxiangyao', '', '这是我想要的'],
+      ['wojuedezheshiyigehenzhongyao', 'wenti', '我觉得这是一个很重要的问题'],
+      ['xxkjian', 'weishu', '线性空间的维数'], ['jt', 'tq', '今天的天气'],
+    ]) {
+      const raw = head + particle + tail
+      for (const correct of [true, false]) {
+        const [first] = candidates(raw, '', [], correct)
+        assert.equal(first.text, text, `${raw} correct=${correct}`)
+        assert.equal(first.used, raw.length)
+        assert.notEqual(first.kind, 'correction', raw)
+        assert.ok(first.code.includes('de'), raw)
+      }
+    }
+    const head = 'zheshiwoxihuan' + particle
+    for (let i = 0; i <= 'pengyou'.length; i++) {
+      const raw = head + 'pengyou'.slice(0, i)
+      const list = candidates(raw, '', [], true)
+      assert.ok(list.slice(0, 3).some(item => item.text.startsWith('这是我喜欢的') && item.kind !== 'correction'), raw)
+      if (i === 1) {
+        const prefix = list.find(item => item.text === '这是我喜欢的')
+        assert.equal(prefix?.used, head.length)
+        assert.equal(prefix?.code, 'zheshiwoxihuande')
+        assert.notEqual(prefix?.kind, 'correction')
+      }
+    }
+    for (const [raw, text, key] of [
+      ['woxihaun' + particle + 'yanse', '我喜欢的颜色', 'woxihuandeyanse'],
+      ['woxihuan' + particle + 'pengyiu', '我喜欢的朋友', 'woxihuandepengyou'],
+    ]) {
+      const list = candidates(raw, '', [], true)
+      assert.equal(list[0].text, text, raw)
+      assert.equal(list[0].code, key)
+      assert.ok(list.some(item => item.kind === 'respell' && item.code === key), raw)
+    }
+  }
+  assert.equal(top('d'), '的')
+  assert.equal(top('dpengyou', '我喜欢'), '的朋友')
+  assert.equal(top('dyanse', '我喜欢'), '的颜色')
+  for (const [raw, text] of [
+    ['wodshu', '我的书'], ['woddiannao', '我的电脑'], ['woxiangyaoddongxi', '我想要的东西'],
+    ['woxhdedongxi', '我喜欢的东西'], ['wozaideguo', '我在德国'], ['woxiangdedao', '我想得到'],
+    ['zheshiwodemudi', '这是我的目的'], ['wozaidenggongjiaoche', '我在等公交车'],
+    ['woxiangdao', '我想到'], ['woxiangdian', '我想点'], ['bjdxue', '北京大学'], ['shdlv', '守恒定律'],
+  ]) assert.equal(top(raw), text, raw)
+}
+
+test('core spelling suggestions are editable without a matching phrase', checkSpellingOptions)
+test('core preserves de and its initial d through mixed, partial and corrected sentences', checkModifiers)
+test('extended dictionary retains independent spelling options and modifier paths', () => {
+  const pack = JSON.parse(gunzipSync(readFileSync(new URL('../public/dictionaries/extended.json.gz', import.meta.url))))
+  try {
+    installExtension(pack.dictionary, pack.hints)
+    checkSpellingOptions()
+    checkModifiers()
+  } finally { installExtension('') }
+})

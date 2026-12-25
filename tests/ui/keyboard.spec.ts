@@ -354,6 +354,38 @@ test('committed context is learned and offered as the next suggestion', async ({
   await expect(field).toHaveText('辛苦休息')
 })
 
+test('a syllable-only correction stays editable and preserves its boundaries', async ({ page }) => {
+  const field = editor(page)
+  await field.pressSequentially('jioiti')
+  const bar = page.getByRole('region', { name: '候选栏' })
+  await bar.getByRole('button', { name: /^ji'pi'ti 改拼音$/ }).click()
+  await expect(field).toHaveText("ji'pi'ti")
+  await field.pressSequentially('ma')
+  await expect(field).toHaveText("ji'pi'tima")
+  await field.press('Space')
+  await expect(field).not.toHaveText(/[a-z']/)
+})
+
+test('a typed d keeps the particle when committing the whole sentence', async ({ page }) => {
+  const field = editor(page)
+  await field.pressSequentially('wojuedejintiandtianqihenhao')
+  await expect(page.locator('.candidates button').first()).toHaveText('我觉得今天的天气很好')
+  await field.press('Space')
+  await expect(field).toHaveText('我觉得今天的天气很好')
+})
+
+for (const particle of ['d', 'de']) {
+  test(`selecting a prefix ending in ${particle} leaves the next initial in composition`, async ({ page }) => {
+    const field = editor(page)
+    await field.pressSequentially(`zheshiwoxihuan${particle}p`)
+    await page.getByRole('region', { name: '候选栏' }).getByRole('button', { name: '这是我喜欢的', exact: true }).click()
+    await expect(field).toHaveText('这是我喜欢的p')
+    await field.pressSequentially('engyou')
+    await field.press('Space')
+    await expect(field).toHaveText('这是我喜欢的朋友')
+  })
+}
+
 test('omitted initial offers an editable correction before committing a term', async ({ page }) => {
   const field = editor(page)
   await field.pressSequentially('shuxueenxi')

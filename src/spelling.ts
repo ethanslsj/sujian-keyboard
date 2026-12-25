@@ -2,10 +2,12 @@ import english from './data/english.txt?raw'
 
 const rows = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm']
 const coordinates = rows.flatMap((row, i) => [...row].map((letter, j) => ({ letter, y: i, x: j + [0, 0.5, 1.5][i] })))
-const neighbors: Record<string, string[]> = {}
+export const neighbors: Record<string, string[]> = {}
 for (const { x, y, letter } of coordinates) {
   neighbors[letter] = coordinates.filter((p) => letter !== p.letter && Math.hypot(p.x - x, p.y - y) < 1.17).map((p) => p.letter)
 }
+
+export const horizontal = (a: string, b: string) => rows.some(row => row.includes(a) && row.includes(b))
 
 // Smaller costs correspond to more likely slips on a staggered QWERTY keyboard.
 function eachEdit(raw: string, extra: string, suggest: (word: string, cost: number) => void) {

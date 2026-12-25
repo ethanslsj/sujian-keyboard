@@ -6,7 +6,7 @@
 | --- | --- |
 | `src/ime.ts`、`src/lexicon.ts`、`src/mixed.ts` | 按拼音查找词条、整句路径评分、简拼与混拼、上下文、近音与纠错 |
 | `src/data/science.txt`、`src/data/syllables.txt` | 数理术语的分音、权重和混拼用的音节表 |
-| `src/data/vocabulary.ts`、`src/spatial.ts`、`src/spelling.ts` | 常用语、学科用词、英文混输、触点概率和拼写变体 |
+| `src/data/vocabulary.ts`、`src/spatial.ts`、`src/spelling.ts`、`src/respell.ts` | 常用语、学科用词、英文混输、触点概率、拼写变体和独立音节纠错 |
 | `src/useKeyboard.ts`、`src/text.ts`、`src/math.ts` | 编辑状态、选区、模板、候选确认与撤回 |
 | `src/Keyboard.tsx`、`src/Key.tsx`、`src/sujian.css` | 两个平台共用的键面和触控手势 |
 | `src/layouts.ts`、`src/Clipboard.tsx` | `mathShortcuts` 定义常驻符号，剪贴板面板负责展示和网页版临时历史 |
