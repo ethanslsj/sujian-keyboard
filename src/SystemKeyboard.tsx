@@ -15,7 +15,7 @@ function Board({ session }: { session: Session }) {
   const [temporary, setTemporary] = useState(false)
   const noLearning = session.privateField || temporary
   const settings = noLearning ? { ...preferences.settings, learning: false } : preferences.settings
-  const prefs = { ...preferences, settings, words: noLearning ? [] : preferences.words }
+  const prefs = { ...preferences, settings, words: noLearning ? [] : preferences.words, pairs: noLearning ? [] : preferences.pairs }
   const input = useKeyboard(prefs, temporary ? { ...session, noSuggestions: true } : session)
   const clips = useClipboard(input, temporary)
   const { doc, layout, language } = input

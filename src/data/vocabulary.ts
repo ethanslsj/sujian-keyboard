@@ -102,6 +102,7 @@ shou'ji'jian'pan 手机键盘 12000
 qing'jian 轻键 11000
 chang'an 长按 3900
 hou'xuan'ci 候选词 5200
+hou'xuan'lan 候选栏 3400
 ci'ku 词库 5100
 jiu'cuo 纠错 4500
 shu'ru'kuang 输入框 4500
@@ -172,6 +173,13 @@ di'tie'zhan 地铁站 9200
 gong'jiao'zhan 公交站 7600
 huo'che'zhan 火车站 11000
 ji'chang 机场 16000
+deng'ji'kou 登机口 4100
+deng'ji'pai 登机牌 4600
+hou'che'shi 候车室 3700
+qu'piao 取票 4400
+jian'piao 检票 4600
+jian'piao'kou 检票口 4200
+wang'yue'che 网约车 5900
 jin'zhan 进站 4000
 chu'zhan 出站 5600
 huan'cheng 换乘 6500
@@ -193,8 +201,16 @@ cang'ku 仓库 9900
 li'xian 离线 12000
 shou'ji'hao 手机号 19000
 yan'zheng'ma 验证码 18300
+chong'dian'bao 充电宝 5500
 kuai'di 快递 27000
+kuai'di'yuan 快递员 5100
+kuai'di'gui 快递柜 4300
+qu'jian 取件 1600
+qu'jian'ma 取件码 5000
 wai'mai 外卖 25500
+qu'can 取餐 3700
+qu'can'ma 取餐码 3400
+sao'ma 扫码 6100
 wei'xin'zhi'fu 微信支付 9300
 shi'pin'hui'yi 视频会议 9900
 fu'jian 附件 18800
@@ -202,9 +218,30 @@ you'xiang 邮箱 28000
 shou'ji'shu'ru'fa 手机输入法 8800
 shou'xie 手写 11500
 mo'xing 模型 26000
+li'man 黎曼 2800
+li'man'cai'xiang 黎曼猜想 3600
+li'man'qu'mian 黎曼曲面 2600
 li'man'zeta'han'shu 黎曼ζ函数 2800
+le'bei'ge 勒贝格 2100
+le'bei'ge'ji'fen 勒贝格积分 3000
+le'bei'ge'ce'du 勒贝格测度 2600
+ce'du 测度 1800
+ke'ji 可积 1600
+ke'xi 柯西 1900
+fan'zheng'fa 反证法 3700
+dang'qie'jin'dang 当且仅当 3400
+deng'shi 等式 3600
+xie'lv 斜率 3700
 la'pu'la'si'bian'huan 拉普拉斯变换 3300
 fu'li'ye'ji'shu 傅里叶级数 4500
+fu'li'ye'ni'bian'huan 傅里叶逆变换 2800
+la'ge'lang'ri 拉格朗日 3000
+ha'mi'dun 哈密顿 2600
+ya'qiang 压强 3300
+deng'wen 等温 2200
+jue're 绝热 2200
+zhuang'tai'fang'cheng 状态方程 3000
+shou'heng'ding'lv 守恒定律 3100
 bian'ma 编码 18000
 li'san'shu'xue 离散数学 5300
 shu'li'tong'ji 数理统计 4100
@@ -213,16 +250,48 @@ liang'zi'ji'suan 量子计算 4400
 shen'jing'wang'luo 神经网络 7100
 da'yu'yan'mo'xing 大语言模型 9200
 ma'fan'ni 麻烦你 4200
+chang'wei'fen 常微分 2600
+pian'wei'fen 偏微分 3600
+ji'fen'qu'yu 积分区域 2800
+ji'fen'huan'yuan 积分换元 2400
+te'zheng'zhi 特征值 5200
+te'zheng'xiang'liang 特征向量 5100
+te'zheng'kong'jian 特征空间 3900
+qi'yi'zhi 奇异值 3300
+qi'yi'zhi'fen'jie 奇异值分解 2900
+zheng'ding'ju'zhen 正定矩阵 3100
+dui'cheng'ju'zhen 对称矩阵 3300
+liang'zi'wei 量子位 3200
+liang'zi'jiu'chan 量子纠缠 3100
+pu'lang'ke'chang'shu 普朗克常数 2600
+xiang'wei'kong'jian 相位空间 2800
+pu'lang'ke'fen'bu 普朗克分布 2300
+sui'ji'bian'liang 随机变量 4300
+ji'he'fen'bu 几何分布 2500
+zheng'tai'fen'bu 正态分布 4200
+qi'wang'zhi 期望值 4800
+fang'cha 方差 5500
+xie'fang'cha 协方差 3400
+hui'gui'fen'xi 回归分析 3500
+dui'lie 队列 4200
+shu'ju'jie'gou 数据结构 6800
+suan'fa'fu'za'du 算法复杂度 3300
+shi'jian'fu'za'du 时间复杂度 4400
+kong'jian'fu'za'du 空间复杂度 4100
+ban'ben'kong'zhi 版本控制 3700
+bian'cheng'huan'jing 编程环境 4300
+shi'yan'jie'guo 实验结果 3900
 `.trim()
 
 export const pairs = [
   ['你', '好 是 们 的 想 要 在 知道 怎么'], ['好', '的 吗 吧 啊 了 吃 看 像'],
-  ['你好', '吗 呀 世界'], ['我', '是 的 想 要 在 爱 们 喜欢 也 知道 没有'],
+  ['你好', '吗 呀 世界'], ['我', '是 的 想 要 在 爱 们 喜欢 也 知道 没有 今天'],
   ['我们', '一起 的 去 都 是 今天'], ['我想', '要 去 吃 喝 你 知道 学习 输入 问'],
   ['喜欢', '你 吃 看 学习 数学'], ['爱', '你 我 中国 北京'], ['很', '好 大 小 高 漂亮 开心 高兴'],
   ['今天', '天气 很 晚上 下午 早上 中午 是 要 我 学习 的'], ['明天', '见 天气 上班 早上 再 一起'],
   ['天气', '很 真 不错 好 怎么样 预报 晴朗'], ['谢谢', '你 大家 老师'], ['好的', '谢谢 好的'],
-  ['一起', '去 来 看 吃 学习'], ['吃', '饭 了 什么 过'], ['去', '了 吃 哪 北京 上海 学校 上班'],
+  ['一起', '去 来 看 吃 学习'], ['吃', '饭 了 什么 过'], ['去', '了 吃 哪 北京 上海 学校 上班 超市 机场 车站 公司'],
+  ['超市', '买东西 买 里 门口'], ['快递', '到了 柜 员 取件码'], ['取件', '码 通知'],
   ['学习', '数学 物理 中文 英文 方法 编程'], ['一个', '人 小 时 问题 苹果 月 新 的 简单 测试'],
   ['这', '个 里 样 是 次 种'], ['这是', '一个 什么 我的'], ['请问', '你 这 什么'],
   ['手机', '键盘 输入法 号 上'], ['智能', '键盘 输入法 输入 手机 纠错'], ['拼音', '输入法 输入'],

@@ -364,3 +364,20 @@ test('extended pack improves vocabulary while retaining core sentence ranking', 
   assert.ok(!includes('jiajshan', '夹金山'), 'disabling the extension clears mixed caches')
   assert.equal(first('xxkjian'), '线性空间')
 })
+
+test('core travel, pickup and science terms work without spelling repairs', () => {
+  installExtension('')
+  for (const [raw, text] of [
+    ['djpai', '登机牌'], ['kuaidiqujianma', '快递取件码'], ['saomazhifu', '扫码支付'],
+    ['liman', '黎曼'], ['limancaixiang', '黎曼猜想'], ['lmcxiang', '黎曼猜想'],
+    ["li'man'qu'mian", '黎曼曲面'], ['lbgcdu', '勒贝格测度'], ['xielv', '斜率'], ['shdlv', '守恒定律'],
+  ]) {
+    const [top] = candidates(raw, '', [], true)
+    assert.equal(top.text, text, raw)
+    assert.equal(top.used, raw.length, raw)
+    assert.notEqual(top.kind, 'correction', raw)
+  }
+  assert.equal(first('qujian'), '区间')
+  assert.equal(first('keji'), '科技')
+  assert.equal(first('keji', '勒贝格'), '可积')
+})

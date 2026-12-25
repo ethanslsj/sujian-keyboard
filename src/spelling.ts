@@ -20,6 +20,35 @@ function eachEdit(raw: string, extra: string, suggest: (word: string, cost: numb
   }
 }
 
+/**
+ * Spelling repairs for one pinyin segment, with costs: the slips people make with
+ * pinyin rather than with English (zh→z, ing→in, a dropped vowel or final g).
+ */
+export function pinyinRepairs(raw: string) {
+  const edits = new Map<string, number>()
+  const add = (word: string, cost: number) => {
+    if (word !== raw && word.length && cost < (edits.get(word) ?? Infinity)) edits.set(word, cost)
+  }
+  for (let i = 0; i < raw.length; i++) {
+    const left = raw.slice(0, i), c = raw[i], right = raw.slice(i + 1)
+    const next = raw[i + 1]
+    // Flat and retroflex initials, front and back nasal finals, n and l.
+    if ('zcs'.includes(c)) add(next === 'h' ? left + c + raw.slice(i + 2) : left + c + 'h' + right, 0.8)
+    if (c === 'n' && (!next || !'aeiouvg'.includes(next)) && 'aei'.includes(raw[i - 1] ?? '')) add(left + 'ng' + right, 0.8)
+    if (c === 'n' && next === 'g' && !'aeiouv'.includes(raw[i + 2] ?? '')) add(left + 'n' + raw.slice(i + 2), 0.8)
+    if ((c === 'n' || c === 'l') && 'aeiouv'.includes(next ?? '')) add(left + (c === 'n' ? 'l' : 'n') + right, 1.1)
+    // A dropped vowel or final (jinti → jintian, miguanxi → meiguanxi).
+    for (const letter of 'iuoaeng') add(left + letter + c + right, 1.2)
+    // An extra key, a neighboring key or two swapped keys.
+    // A repeated last letter may be the start of the next syllable (nihaoo → 你好哦).
+    add(left + right, left.endsWith(c) && right ? 0.6 : 1.3)
+    for (const near of neighbors[c] ?? []) add(left + near + right, 1)
+    if (next && next !== c) add(left + next + c + raw.slice(i + 2), 0.9)
+  }
+  for (const letter of 'iuoaeng') add(raw + letter, 1.2)
+  return edits
+}
+
 export function variations(raw: string, extra: string) {
   const edits = new Map<string, number>()
   eachEdit(raw, extra, (word, cost) => {

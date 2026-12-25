@@ -60,7 +60,7 @@ function BreathInput() {
 
 function WordBook({ prefs }: { prefs: Prefs }) {
   const extension = useExtension()
-  const { words, setWords } = prefs
+  const { words, setWords, setPairs } = prefs
   const [py, setPy] = useState('')
   const [text, setText] = useState('')
   const [status, setStatus] = useState('')
@@ -133,11 +133,11 @@ function WordBook({ prefs }: { prefs: Prefs }) {
         <input type="file" accept="application/json,.json" hidden ref={file} onChange={upload} />
         <button onClick={() => file.current?.click()}><Upload />导入</button>
         <button onClick={download} disabled={!words.length}><Download />导出</button>
-        <button className="ms-auto" disabled={!words.length} onClick={() => setClear(!clear)}>清空词库</button>
+        <button className="ms-auto" disabled={!words.length && !prefs.pairs.length} onClick={() => setClear(!clear)}>清空词库</button>
       </div>
-      {clear && <div className="confirmation flex items-center gap-3">确认删除全部词条？
+      {clear && <div className="confirmation flex items-center gap-3">确认删除全部词条和联想习惯？
         <button className="ms-auto" onClick={() => setClear(false)}>取消</button>
-        <button className="danger" onClick={() => { setWords([]); setClear(false); setStatus('词库已清空') }}>删除</button>
+        <button className="danger" onClick={() => { setWords([]); setPairs([]); setClear(false); setStatus('词库和联想习惯已清空') }}>删除</button>
       </div>}
       {status && <p role="status" className="panel-note">{status}</p>}
       {(words.length > 12 || filter) && <label className="word-search">
@@ -274,7 +274,7 @@ export default function Panels({ panel, setPanel, preferences, input, notify, on
           </>}
           {panel === 'privacy' && <>
             <p className="panel-note privacy-note">拼音候选、纠错、输入助手和剪贴板历史都在当前设备运行。{android ? '应用不申请联网权限。系统键盘不保存正文草稿。剪贴板历史首次手动开启，密码框和无痕输入期间暂停记录，并跳过系统标记为敏感的剪贴板。开启系统语音识别后，声音由 Android 语音服务处理，服务可能联网。' : '联网仅下载你选择的扩展词库，不发送输入内容；词库和草稿只保存在此浏览器中。网页剪贴板历史需手动开启，保存在当前页面内存。'}</p>
-            {toggle('learning', '学习选词习惯', '记住选中的短词和确认保留的拼写。关闭后停止新增，旧词条仍可在词库中管理。')}
+            {toggle('learning', '学习选词习惯', '记住选中的短词、确认保留的拼写和常用的上下文搭配，越近常用越靠前。关闭后停止新增，旧词条仍可在词库中管理。')}
             {toggle('keepDraft', '保留本地草稿', '再次打开时恢复输入内容。关闭后删除已保存的草稿。')}
             {link('dictionary', <BookOpen />)}
           </>}

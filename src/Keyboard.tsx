@@ -23,9 +23,9 @@ function MathSwitch({ input, settings }: BoardProps) {
 }
 
 function CandidateButton({ input, settings, item }: BoardProps & { item: Candidate }) {
-  const tag = item.kind === 'correction' ? '纠错' : item.kind === 'fuzzy' ? '近音' : ''
-  return <button title={item.kind === 'correction' ? '纠错候选，退格可恢复' : undefined}
-    className={item.kind === 'literal' ? 'literal' : ''}
+  const tag = item.kind === 'correction' ? '纠错' : item.kind === 'fuzzy' ? '近音' : item.kind === 'respell' ? '改拼音' : ''
+  return <button title={item.kind === 'correction' ? '纠错候选，退格可恢复' : item.kind === 'respell' ? '把输入的拼音改成这个拼写，再继续选词' : undefined}
+    className={item.kind === 'literal' || item.kind === 'respell' ? 'literal' : ''}
     onClick={() => { feedback(settings); input.choose(item) }}>
     {item.label || item.text}{tag && <small className="candidate-tag">{tag}</small>}
   </button>
@@ -58,7 +58,7 @@ function CandidateBar({ input, settings }: BoardProps) {
         <div className="candidates" ref={scroller}>
           {doc.py ? choices.slice(0, 18).map((item) => (
             <CandidateButton key={item.text} item={item} input={input} settings={settings} />
-          )) : input.predictions.length ? input.predictions.map(item => <button key={item} onClick={() => { feedback(settings); input.insert(item) }}>{item}</button>) : input.english.options.map((item) => (
+          )) : input.predictions.length ? input.predictions.map(item => <button key={item} onClick={() => { feedback(settings); input.choosePrediction(item) }}>{item}</button>) : input.english.options.map((item) => (
             <button key={item} onClick={() => { feedback(settings); input.chooseEnglish(item) }}>{item}</button>
           ))}
         </div>

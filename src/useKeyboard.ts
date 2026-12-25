@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
-import { predictNext, type Candidate } from './ime'
+import { predictNext, segmentChoice, setPersonalPairs, type Candidate } from './ime'
 import { decodeTouch, type TouchEvidence } from './spatial'
 import { commandChoices, exitFormula, mathValue, nextSlot, templateFrame, trimEmptyFormula } from './math'
 import { useExtension } from './extension'
 import { zhPunctuation, type Language, type Layout, type MathTab, type Shift } from './layouts'
-import { readLocal, remember, writeLocal, type PersonalWord, type usePreferences } from './preferences'
+import { readLocal, remember, rememberPair, writeLocal, type PersonalPair, type PersonalWord, type usePreferences } from './preferences'
 import { isEnglish, suggestEnglish } from './spelling'
 import { deleteAt, frame, offsetBy, scriptOf, splice, typeSymbol, type Frame, type Script } from './text'
 import { changeBetween, send, type Session } from './android'
 
+const noPairs: PersonalPair[] = []
 const sample = '把想法写下来。\n从一句问候，到一个公式。\neⁱᶿ = cos θ + i sin θ'
 const keys: Record<string, string> = { Backspace: 'delete', Delete: 'forwardDelete', Enter: 'enter', ' ': 'space', Escape: 'escape' }
 const modKeys = new Set(['shift', 'greekShift', 'letters', 'abc', 'math', 'numbers', 'symbols', 'emoji', 'lang', 'hide', 'xⁿ', 'xₙ'])
@@ -25,6 +26,8 @@ type LastChoice = {
   undoOnBackspace: boolean
   previousWords: PersonalWord[]
   learnedWords: PersonalWord[]
+  previousPairs?: PersonalPair[]
+  learnedPairs?: PersonalPair[]
 }
 type PendingRestore = {
   request: number
@@ -34,7 +37,7 @@ type PendingRestore = {
 }
 function cursorIn(d: KeyboardFrame) { return d.pyCursor ?? d.py.length }
 
-export function useKeyboard({ settings, words, setWords }: ReturnType<typeof usePreferences>, session?: Session) {
+export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }: Omit<ReturnType<typeof usePreferences>, 'pairs' | 'setPairs'> & { pairs?: PersonalPair[]; setPairs?: (update: (old: PersonalPair[]) => PersonalPair[]) => void }, session?: Session) {
   const extension = useExtension()
   const [incognito, setIncognito] = useState(false)
   const savedDocument = useRef<KeyboardFrame | null>(null)
@@ -67,11 +70,16 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   const lastShift = useRef(0)
   const shiftTap = useRef(false)
   const firstEdit = useRef(true)
-  const controls = { press, choose, chooseEnglish, move, setPyCursor, cancelPreedit, insert }
+  const controls = { press, choose, chooseEnglish, choosePrediction, move, setPyCursor, cancelPreedit, insert }
   const latest = useRef(controls)
   latest.current = controls
 
   useEffect(() => () => window.clearTimeout(releaseTimer.current), [])
+  useEffect(() => {
+    // Build the phrase-continuation index while idle, not on the first commit.
+    const id = window.setTimeout(() => predictNext('一'), 600)
+    return () => window.clearTimeout(id)
+  }, [])
   useEffect(() => {
     const id = session?.id
     if (id === undefined) return
@@ -121,7 +129,31 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
   const before = beforeOf(doc)
   const englishWord = !incognito && !session?.privateField && !session?.latin && !session?.noSuggestions && language === 'en' && layout === 'letters' && !doc.py && doc.start === doc.end && !hideSuggestions
     ? before.slice(-32).match(/(?:^|[\s(，、。“‘\u3400-\u9fff])([A-Za-z][a-z]{1,25})$/)?.[1] || '' : ''
-  const choices = useMemo(() => !incognito && doc.py ? doc.py.startsWith('\\') ? commandChoices(doc.py) : decodeTouch(doc.py, before, words, settings.correct, touch, settings.fuzzy) : [], [doc.py, before, words, settings.correct, settings.fuzzy, extension.revision, incognito, touch])
+  const privatePairs = incognito || !!session?.privateField
+  const activePairs = privatePairs ? noPairs : pairs
+  // Ranking reads the installed pairs; install them before candidates are computed.
+  useMemo(() => setPersonalPairs(activePairs), [activePairs])
+  const canLearnPairs = settings.learning && !privatePairs && !!setPairs
+  // Do not let a context typed while learning was paused become the prefix of a
+  // newly learned pair after the user resumes learning.
+  const learningFence = useRef<string | null>(null)
+  const previousCanLearnPairs = useRef(canLearnPairs)
+  useEffect(() => {
+    if (canLearnPairs && !previousCanLearnPairs.current) learningFence.current = live.current.text
+    if (!canLearnPairs) learningFence.current = null
+    previousCanLearnPairs.current = canLearnPairs
+  }, [canLearnPairs])
+  const learnableContext = (context: string) => {
+    const fence = learningFence.current
+    if (fence === null) return context
+    return context.startsWith(fence) ? context.slice(fence.length) : ''
+  }
+  const learnPair = (context: string, text: string) => {
+    if (!canLearnPairs) return
+    const suffix = learnableContext(context)
+    if (suffix) setPairs!(old => rememberPair(old, suffix, text))
+  }
+  const choices = useMemo(() => !incognito && doc.py ? doc.py.startsWith('\\') ? commandChoices(doc.py) : decodeTouch(doc.py, before, words, settings.correct, touch, settings.fuzzy) : [], [doc.py, before, words, settings.correct, settings.fuzzy, extension.revision, incognito, touch, activePairs])
   const choicesFor = (d: KeyboardFrame) => {
     if (incognito || !d.py) return []
     if (d === doc) return choices
@@ -135,7 +167,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     setExpanded(open)
     setFilter('全部')
   }
-  const predictions = !incognito && !session?.privateField && !doc.py && !hideSuggestions && language === 'zh' && layout === 'letters' ? predictNext(before) : []
+  const predictions = !incognito && !session?.privateField && !doc.py && !hideSuggestions && language === 'zh' && layout === 'letters' ? predictNext(before, activePairs) : []
   const personalEnglish = useMemo(() => words.filter(w => /^[A-Za-z]+$/.test(w.text)).map(w => w.text), [words])
   const english = useMemo(() => {
     if (!englishWord || !settings.correct) return { options: [], fix: '' }
@@ -230,6 +262,13 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     apply(splice(live.current, text))
   }
 
+  function choosePrediction(text: string) {
+    if (pendingRestore.current) return defer(() => latest.current.choosePrediction(text))
+    const d = live.current
+    learnPair(d.text.slice(0, d.start), text)
+    insert(text)
+  }
+
   function editPreedit(from: number, to: number, value: string) {
     const d = live.current
     const py = d.py.slice(0, from) + value + d.py.slice(to)
@@ -300,6 +339,11 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     const d = live.current
     if (!d.py) return
     const from = d.start - d.py.length
+    if (item.kind === 'respell') {
+      // Replace the typed pinyin with its repaired spelling and keep composing.
+      editPreedit(0, d.py.length, item.text)
+      return
+    }
     if (item.kind === 'template') {
       apply(templateFrame(splice(d, '', from, d.end), item.text, true))
       setLayout('math')
@@ -309,22 +353,42 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     const value = item.text + rest + suffix
     const combined = { code: (d.phrase?.code || '') + item.code, text: (d.phrase?.text || '') + item.text }
     let learnedWords = words
-    if (settings.learning && !incognito && item.kind !== 'literal' && item.text.length <= (session ? 8 : 24)) {
-      const typed = d.py.slice(0, item.used).replace(/'/g, '')
+    let learnedPairs = pairs
+    const learning = settings.learning && !incognito && item.kind !== 'literal'
+    // A short abbreviation is only the route used for this selection. The full
+    // spelling stored below already makes the phrase reachable from initials;
+    // pinning the abbreviation itself makes a transient partial completion win.
+    const firstChoice = learning ? choicesFor(d)[0] : undefined
+    const selectedAlternative = !!firstChoice && (firstChoice.text !== item.text
+      || firstChoice.code !== item.code || firstChoice.kind !== item.kind)
+    if (learning && item.text.length <= (session ? 8 : 24)) {
       learnedWords = remember(words, item.code, item.text)
-      if (item.kind === 'prediction' && typed.length >= 2 && !item.code.startsWith(typed) && item !== choicesFor(d)[0]) {
-        learnedWords = remember(learnedWords, typed, item.text)
-      }
       if (!rest && d.phrase && combined.text.length <= (session ? 8 : 12)) {
         learnedWords = remember(learnedWords, combined.code, combined.text)
       }
-      setWords(learnedWords)
+    }
+    if (learning) {
+      // Remember the words inside a sentence only when a non-default candidate
+      // was explicitly chosen: automatic sentence segmentation is not a word pick.
+      const pieces = item.text.length > 2 ? segmentChoice(item.code, item.text) : undefined
+      if (selectedAlternative && pieces && pieces.length > 1) {
+        for (const piece of pieces) if (piece.changed && piece.text.length <= 8) learnedWords = remember(learnedWords, piece.code, piece.text)
+      }
+      if (canLearnPairs) {
+        let context = learnableContext(d.text.slice(0, from))
+        for (const piece of pieces && pieces.length > 1 ? pieces : [{ text: item.text }]) {
+          learnedPairs = rememberPair(learnedPairs, context, piece.text)
+          context += piece.text
+        }
+        if (learnedPairs !== pairs) setPairs!(() => learnedPairs)
+      }
+      if (learnedWords !== words) setWords(learnedWords)
     }
     const next = splice(d, value, from, d.end)
     apply({ ...next, py: suffix ? '' : rest, phrase: rest && !suffix ? combined : undefined })
     if (item.kind !== 'literal' && !session?.privateField && (!suffix || item.kind === 'correction')) {
       lastChoice.current = {
-        original: d, committed: live.current, previousWords: words, learnedWords,
+        original: d, committed: live.current, previousWords: words, learnedWords, previousPairs: pairs, learnedPairs,
         expected: suffix ? value : item.text, replacement: '', undoOnBackspace: item.kind === 'correction',
       }
     }
@@ -334,6 +398,10 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     // A dictionary import or another editor's storage event takes precedence over local undo.
     if (choice.previousWords !== choice.learnedWords) {
       setWords(current => current === choice.learnedWords ? choice.previousWords : current)
+    }
+    // A reselected word was a mistake: forget the context it was learned in as well.
+    if (setPairs && choice.previousPairs && choice.previousPairs !== choice.learnedPairs) {
+      setPairs(current => current === choice.learnedPairs ? choice.previousPairs! : current)
     }
   }
 
@@ -599,7 +667,7 @@ export function useKeyboard({ settings, words, setWords }: ReturnType<typeof use
     doc, layout, language, shift, hidden, english, choices: visibleChoices, greekCaps, script, physical,
     pyCursor: cursorIn(doc), setPyCursor, settings,
     expanded, setExpanded: expand, canFilter, filter, setFilter, setHideSuggestions, mathTab, setMathTab, press, choose, chooseEnglish,
-    apply, select, move, insert, insertMath, leaveMath, replace, resetExternal, history, keyDown, keyUp, predictions, incognito, toggleIncognito,
+    apply, select, move, insert, insertMath, leaveMath, replace, resetExternal, history, keyDown, keyUp, predictions, choosePrediction, incognito, toggleIncognito,
     session, canUndo: past.current.length > 0, canRedo: future.current.length > 0,
     canReselect: lastChoice.current?.committed === doc && layout === 'letters' && language === 'zh' && !incognito,
     reselect, cancelPreedit,

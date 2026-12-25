@@ -3,9 +3,12 @@ import { mixedKeys, matchesSyllables } from './mixed'
 import dictionary from './data/pinyin.txt?raw'
 import hints from './data/hints.txt?raw'
 import { abbreviations, mathAliases, mixedTerms, pairs, supplement } from './data/vocabulary'
-import { isEnglish, variations } from './spelling'
-import { codeFor, type PersonalWord } from './preferences'
+import { isEnglish, pinyinRepairs, variations } from './spelling'
+import { codeFor, strengthOf, today, type PersonalPair, type PersonalWord } from './preferences'
+import syllableList from './data/syllables.txt?raw'
 import { PINYIN_DICT, ZH_NEXT_WORDS } from './legacy/pinyinDict'
+import { mathPairs } from './data/math-pairs'
+import { offlineModelNext } from './data/offline-model'
 import { SortedRows } from './lexicon'
 import type { readPacked } from './packed'
 
@@ -13,7 +16,8 @@ export interface Candidate {
   text: string
   code: string
   used: number
-  kind?: 'literal' | 'correction' | 'prediction' | 'template' | 'fuzzy'
+  /** `respell` replaces the typed pinyin with a repaired spelling instead of committing text. */
+  kind?: 'literal' | 'correction' | 'prediction' | 'template' | 'fuzzy' | 'respell'
   label?: string
 }
 
@@ -27,6 +31,9 @@ interface Word {
 interface Path { text: string; score: number }
 type Index = Map<string, Word[]>
 const full: Index = new Map()
+// Exact spellings from the auditable supplement/science sources. Repair probes
+// use this compact set and never scan the large legacy or downloaded dictionary.
+const repairKeys = new Set<string>()
 const initials: Index = new Map()
 const prefixes: Index = new Map()
 const entries = new SortedRows(dictionary)
@@ -40,11 +47,22 @@ const shorthandCache: Index = new Map()
 const wordCache = new Map<number, Word>()
 const nextCharacters = new Map<string, Map<string, number>>()
 const commonPairs = new Map<string, Set<string>>(pairs.map(([key, words]) => [key, new Set(words.split(' '))]))
+for (const [key, words] of mathPairs) if (!commonPairs.has(key)) commonPairs.set(key, new Set(words.split(' ')))
+// Prefixes let a multi-character learned/common continuation support its first
+// character too (超市 → 买东西 should support the in-progress 买).
+const commonPairPrefixes = new Set<string>()
+for (const [key, words] of commonPairs) for (const text of words)
+  for (let n = 1; n <= Math.min(4, text.length); n++) commonPairPrefixes.add(key + '\0' + text.slice(0, n))
 const baseWeight = Math.log(95_200_000)
 let extraRows = new SortedRows('')
 let extraHints = new SortedRows('')
 let packed: ReturnType<typeof readPacked> | undefined
 const extraCache = new Map<number, Word>()
+const repairOptions = new Map<string, Array<[Word, number]>>()
+type RepairPath = { text: string; score: number; key: string; edits: number; tail?: boolean }
+let repairLattice: { code: string; before: string; revision: number; beams: RepairPath[][] } | undefined
+// Bumped whenever ranking inputs change (dictionary pack, learned pairs).
+let revision = 0
 
 export function installExtension(dictionary: string | ReturnType<typeof readPacked>, hints = '') {
   if (typeof dictionary === 'string') {
@@ -57,6 +75,8 @@ export function installExtension(dictionary: string | ReturnType<typeof readPack
     extraHints = dictionary.hints
   }
   extraCache.clear()
+  repairOptions.clear()
+  revision++
   exactCache.clear()
   missing.clear()
   completionCache.clear()
@@ -86,29 +106,187 @@ function extraDecode(i: number): Word {
 }
 
 function extraHint(tag: string) {
-  const key = tag + ' '
-  const index = extraHints.find(key)
-  if (!extraHints.starts(index, key)) return []
+  const index = extraHints.findExact(tag)
+  if (index < 0) return []
   if (packed) return Array.from(packed.ids(index), extraDecode)
   return extraHints.row(index).split(' ').slice(1).map(n => extraDecode(parseInt(n, 36)))
 }
 
-export function predictNext(before: string): string[] {
+// Learned "context → next word" habits, installed by the keyboard and used by both
+// the suggestion bar and candidate ranking.
+let pairScores = new Map<string, number>()
+export function setPersonalPairs(pairs: readonly PersonalPair[]) {
+  const day = today()
+  const scores = new Map<string, number>()
+  for (const pair of pairs) {
+    const id = pair.key + ' ' + pair.text
+    scores.set(id, Math.max(scores.get(id) ?? 0, strengthOf(pair.uses, pair.at, day)))
+  }
+  pairScores = scores
+  revision++
+}
+
+function pairBonus(before: string, text: string) {
+  if (!pairScores.size || !before) return 0
+  const score = pairScores.get(before.slice(-2) + ' ' + text) ?? pairScores.get(before.slice(-1) + ' ' + text)
+  return score ? 1 + score * 2 : 0
+}
+
+// Words grouped by their first one or two characters, built on first use. A phrase
+// that extends the committed text is a far better suggestion than the second
+// character of an unrelated word that merely starts with the last character.
+type Continuation = { text: string; weight: number }
+let byStart: Map<string, Continuation[]> | undefined
+function continuations(start: string) {
+  if (!byStart) {
+    const groups = new Map<string, Continuation[]>()
+    const add = (text: string, weight: number) => {
+      if (text.length < 2 || !/^[\u3400-\u9fff]+$/.test(text)) return
+      for (const key of [text[0], text.slice(0, 2)]) {
+        if (key.length === 2 && text.length === 2) continue
+        const list = groups.get(key)
+        if (list) list.push({ text, weight })
+        else groups.set(key, [{ text, weight }])
+      }
+    }
+    for (let i = 0; i < entries.length; i++) {
+      const row = entries.row(i)
+      const a = row.indexOf(' '), b = row.indexOf(' ', a + 1)
+      const end = row.indexOf(' ', b + 1)
+      add(row.slice(a + 1, b), Math.log(parseInt(row.slice(b + 1, end < 0 ? undefined : end), 36) + 1))
+    }
+    for (const words of full.values()) for (const word of words) add(word.text, word.weight)
+    for (const [key, list] of groups) {
+      list.sort((x, y) => y.weight - x.weight)
+      const unique: Continuation[] = []
+      for (const item of list) {
+        if (!unique.some(other => other.text === item.text)) unique.push(item)
+        if (unique.length >= (key.length === 1 ? 32 : 16)) break
+      }
+      groups.set(key, unique)
+    }
+    byStart = groups
+  }
+  return byStart.get(start) ?? []
+}
+
+// Single characters that commonly follow almost anything.
+const particles = new Set('的了吗呢吧啊呀哦们是在和也都就还很要会能说去来到过着得地'.split(''))
+
+export function predictNext(before: string, pairs: readonly PersonalPair[] = []): string[] {
   const result = new Set<string>()
-  for (let n = Math.min(6, before.length); n > 0; n--) {
+  const tail = before.slice(-3)
+  if (pairs.length && /[\u3400-\u9fff]$/.test(before)) {
+    const day = today()
+    const last = before.slice(-1), two = before.slice(-2)
+    const scored = new Map<string, number>()
+    for (const pair of pairs) {
+      if (pair.key !== two && pair.key !== last) continue
+      const score = strengthOf(pair.uses, pair.at, day) + (pair.key.length === 2 ? 1 : 0)
+      scored.set(pair.text, Math.max(scored.get(pair.text) ?? 0, score))
+    }
+    for (const [text] of [...scored].sort((a, b) => b[1] - a[1]).slice(0, 3)) result.add(text)
+  }
+  // In a science context, "矩阵的" continues with 秩 迹 特征值, not 朋友 时候.
+  const subject = /[\u3400-\u9fff]$/.test(before) ? scienceContext(before)?.subject : undefined
+  const stem = before.match(/([\u3400-\u9fff]{2,8})的$/)?.[1]
+  if (stem) {
+    for (let n = Math.min(stem.length, 8); n >= 2 && result.size < 6; n--) {
+      for (const rest of termContinuations(stem.slice(-n) + '的')) { result.add(rest); if (result.size >= 6) break }
+    }
+    if (subject !== undefined && result.size < 4) for (const char of scienceSingles[subject].slice(0, 6)) result.add(char)
+  } else if (subject !== undefined) {
+    for (let n = Math.min(6, before.length); n >= 2 && result.size < 3; n--) {
+      const tail = before.slice(-n)
+      if (!/^[\u3400-\u9fff]+$/.test(tail) || !termSubjects.has(tail)) continue
+      for (const rest of termContinuations(tail)) { result.add(rest); if (result.size >= 3) break }
+    }
+  }
+  // The generic "的 → 人 时候 朋友" list does not belong after a technical noun.
+  const minimum = stem && subject !== undefined ? 2 : 1
+  for (let n = Math.min(6, before.length); n >= minimum; n--) {
     const list = ZH_NEXT_WORDS[before.slice(-n)]
     if (Array.isArray(list)) for (const item of list) result.add(item)
     const pair = commonPairs.get(before.slice(-n))
     if (pair) for (const item of pair) result.add(item)
     if (result.size >= 6) break
   }
-  if (result.size < 4 && /[\u3400-\u9fff]$/.test(before)) {
-    for (const word of lookupHints('b' + before.slice(-1))) {
-      if (word.text.length === 2 && word.weight > 7.4) result.add(word.text.slice(1))
-      if (result.size >= 6) break
+  if (result.size < 6 && /[\u3400-\u9fff]$/.test(before)) {
+    for (const item of offlineModelNext(before, 6 - result.size)) result.add(item)
+  }
+  if (result.size < 6 && /[\u3400-\u9fff]$/.test(before)) {
+    // Prefer the longest committed tail; a lone character only at a clause start.
+    const clauseStart = !/[\u3400-\u9fff]/.test(before.slice(-2, -1))
+    for (let n = Math.min(3, tail.length); n >= (clauseStart ? 1 : 2) && result.size < 6; n--) {
+      const context = before.slice(-n)
+      if (!/^[\u3400-\u9fff]+$/.test(context)) continue
+      for (const word of continuations(context.slice(0, 2))) {
+        if (word.text.length <= n || !word.text.startsWith(context)) continue
+        const rest = word.text.slice(n)
+        if (rest.length > 4 || (rest.length === 1 && !particles.has(rest))) continue
+        result.add(rest)
+        if (result.size >= 6) break
+      }
     }
   }
   return [...result].slice(0, 6)
+}
+
+const syllables = new Set(syllableList.trim().split(/\s+/))
+/** Syllables of a spelling separated by apostrophes (gaodengshuxue → gao'deng'shu'xue). */
+function spell(code: string, count: number) {
+  return (syllablesOf(code, count) ?? (count > 1 ? undefined : [code]))?.join("'")
+}
+
+// Split a learned full spelling into exactly `count` syllables to find its shorthand.
+function syllablesOf(code: string, count: number): string[] | undefined {
+  if (count > 24) return undefined
+  const walk = (pos: number, left: number): string[] | undefined => {
+    if (pos === code.length) return left ? undefined : []
+    if (!left) return undefined
+    for (let end = Math.min(code.length, pos + 6); end > pos; end--) {
+      if (!syllables.has(code.slice(pos, end))) continue
+      const rest = walk(end, left - 1)
+      if (rest) return [code.slice(pos, end), ...rest]
+    }
+    return undefined
+  }
+  return walk(0, count)
+}
+
+const learnedSyllables = new Map<string, string[] | null>()
+/**
+ * How `code` abbreviates a learned spelling: each syllable typed in full, as its
+ * initial or as a prefix (wzkh, wzkaihui, wozaikh → 我在开会). Returns undefined when it
+ * does not fit; `whole` is false when only the first syllables were typed.
+ */
+function abbreviates(code: string, key: string, count: number) {
+  if (code[0] !== key[0] || code.length >= key.length) return undefined
+  let parts = learnedSyllables.get(key + count)
+  if (parts === undefined) { parts = syllablesOf(key, count) ?? null; boundedSet(learnedSyllables, key + count, parts, 6000) }
+  if (!parts) return undefined
+  // reach[i]: syllables fully matched when code[0, i) is consumed, best = most syllables typed in full.
+  let states = new Map<number, number>([[0, 0]])
+  for (let s = 0; s < parts.length && states.size; s++) {
+    const next = new Map<number, number>()
+    for (const [pos, full] of states) {
+      if (pos === code.length) continue
+      const part = parts[s]
+      for (let n = 1; n <= part.length && pos + n <= code.length; n++) {
+        if (code[pos + n - 1] !== part[n - 1]) break
+        const value = full + (n === part.length ? 1 : 0)
+        if ((next.get(pos + n) ?? -1) < value) next.set(pos + n, value)
+      }
+    }
+    states = next
+    const done = states.get(code.length)
+    if (done !== undefined) {
+      const typed = s + 1
+      if (typed === parts.length) return { whole: true, typed }
+      if (typed >= 2) return { whole: false, typed }
+    }
+  }
+  return undefined
 }
 
 function index(store: Index, key: string, word: Word, limit: number) {
@@ -121,6 +299,7 @@ function addWord(line: string) {
   const [spelling, text, count] = line.split(' ')
   const parts = spelling.split("'")
   const code = spelling.replace(/'/g, '')
+  repairKeys.add(code)
   const lengths = parts.slice(0, -1).map((p) => p.length).join('')
   const word = { lengths, text, code, weight: Math.log(Number(count) + 1) }
   index(full, code, word, 320)
@@ -138,6 +317,81 @@ export const scienceTerms = science.trim().split('\n').map(line => {
   if (alternate !== spelling) addWord(`${alternate} ${text} ${frequency}`)
   return { subject, spelling, text }
 })
+// Science context: which subject the recent text is about. Terms mentioned in the
+// last few dozen characters lift other terms and the short nouns used with them.
+const termSubjects = new Map<string, string>()
+for (const { subject, text } of scienceTerms) if (!termSubjects.has(text)) termSubjects.set(text, subject)
+// Objects of discussion from the math pairs table also mark a science context, without a subject.
+const scienceNouns = new Set([...mathPairs.map(([key]) => key), '函数', '矩阵', '向量', '级数', '积分', '物体', '力']
+  .filter(key => key.length >= 2 || key === '力'))
+const termLength = Math.max(...[...termSubjects.keys()].map(text => text.length))
+// One-character nouns and verbs that are common in proofs and physics but rare elsewhere.
+const scienceSingles: Record<string, string> = {
+  '': '解根点值项和式组秩基',
+  微积分: '解根点项和积导界式域', 高等代数: '解根秩迹维基阶模逆核像元式组', 物理: '力功场波能热光速量质压功率荷流势',
+}
+const discourse = /(?:证明|求证|求解|求出|可得|易知|显然|不妨设|假设|满足|使得|其中|代入|化简|已知|即证|只需证|等价于)/
+type ScienceContext = { subject: string; terms: number } | undefined
+let contextKey = '', contextValue: ScienceContext
+export function scienceContext(before: string): ScienceContext {
+  const window = before.slice(-40)
+  if (window === contextKey) return contextValue
+  const counts = new Map<string, number>()
+  for (let i = 0; i < window.length; i++) {
+    for (let n = Math.min(termLength, window.length - i); n >= 2; n--) {
+      const piece = window.slice(i, i + n)
+      const subject = termSubjects.get(piece) ?? (scienceNouns.has(piece) ? '' : undefined)
+      if (subject === undefined) continue
+      counts.set(subject, (counts.get(subject) ?? 0) + n)
+      i += n - 1
+      break
+    }
+  }
+  let best: ScienceContext
+  const general = counts.get('') ?? 0
+  counts.delete('')
+  for (const [subject, terms] of counts) if (!best || terms > best.terms) best = { subject, terms }
+  if (!best && general) best = { subject: '', terms: general }
+  if (!best && discourse.test(window)) best = { subject: '', terms: 0 }
+  contextKey = window
+  contextValue = best
+  return best
+}
+
+// Set once per candidates() call from the full committed text; ranking inside the
+// lattice only sees a few characters of context.
+let activeContext: ScienceContext
+const scienceBonusCache = new Map<string, number>()
+function scienceBonus(before: string, text: string) {
+  const context = activeContext
+  const cacheKey = before.slice(-8) + '\0' + text + '\0' + (context ? `${context.subject}:${context.terms}` : '-')
+  const cached = scienceBonusCache.get(cacheKey)
+  if (cached !== undefined) return cached
+  let bonus = 0
+  // Completing a known term with the text just before it (矩阵的 + 秩) is the strongest signal.
+  for (let n = 1; n <= 6 && n <= before.length; n++) {
+    const head = before.slice(-n)
+    if (termSubjects.has(head + text) && !termSubjects.has(head)) { bonus = 7; break }
+    if (text.length <= 2 && scienceNouns.has(head + text) && !scienceNouns.has(head) && !termSubjects.has(head)) { bonus = 5; break }
+  }
+  if (!bonus && context) {
+    const subject = termSubjects.get(text)
+    if (subject) bonus = subject === context.subject ? 2.6 : context.subject ? 1.4 : 1.8
+    else if (text.length === 1 && scienceSingles[context.subject]?.includes(text)) bonus = before.endsWith('的') ? 4.2 : 1.2
+  }
+  boundedSet(scienceBonusCache, cacheKey, bonus, 8000)
+  return bonus
+}
+
+/** Terms that extend `stem` (函数 → 极限, 矩阵 → 的秩), science terms first. */
+function termContinuations(stem: string) {
+  const result: string[] = []
+  for (const text of termSubjects.keys()) {
+    if (text.length > stem.length && text.startsWith(stem) && text.length - stem.length <= 5) result.push(text.slice(stem.length))
+  }
+  return result.sort((a, b) => a.length - b.length)
+}
+
 const hours = ['yi 一', 'liang 两', 'san 三', 'si 四', 'wu 五', 'liu 六', 'qi 七', 'ba 八', 'jiu 九', 'shi 十', "shi'yi 十一", "shi'er 十二"]
 for (const hour of hours) {
   const [spelling, value] = hour.split(' ')
@@ -182,18 +436,17 @@ function lookup(key: string) {
   if (missing.has(key)) return undefined
   const cached = exactCache.get(key)
   if (cached) return cached
-  const tag = key + ' '
   const core = full.get(key)
-  let i = entries.find(tag)
-  let j = extraRows.find(tag)
-  const extended = extraRows.starts(j, tag)
-  if (!core && !extended && !entries.starts(i, tag)) {
-    boundedSet(missing, key, true, 12000)
+  let i = entries.findExact(key)
+  let j = extraRows.findExact(key)
+  if (!core && i < 0 && j < 0) {
+    boundedSet(missing, key, true, 60000)
     return undefined
   }
+  const tag = key + ' '
   const result = core ? core.slice() : []
   while (entries.starts(i, tag)) result.push(decode(i++))
-  if (extended) {
+  if (j >= 0) {
     // Only overlapping sources need frequency limits. Keep jian and ji'an distinct.
     const ceilings = result.length ? new Map<string, number>() : undefined
     let ceiling = result.length ? -Infinity : Infinity
@@ -239,12 +492,22 @@ function complete(key: string) {
 }
 
 function contextWeight(before: string, text: string) {
+  return dictionaryContext(before, text) + pairBonus(before, text) + scienceBonus(before, text)
+}
+
+function dictionaryContext(before: string, text: string) {
   if (!before) return 0
   const last = before.slice(-1)
   if (/^(?:十[一二]?|[一二两三四五六七八九])点半?$/.test(text) && /(?:早上|上午|明早|下午|晚上|中午|今晚|明天|今天|凌晨)$/.test(before)) return 5.8
   if (last === '点' && /^(见|半|开会|出发|左右|钟|到|开始|上课|多)$/.test(text)) return 3.7
-  const pair = (before.length >= 4 && commonPairs.get(before.slice(-4))?.has(text)) || (before.length >= 3 && commonPairs.get(before.slice(-3))?.has(text))
-    || commonPairs.get(before.slice(-2))?.has(text) ? 3.2 : commonPairs.get(last)?.has(text) ? 1.9 : 0
+  let pair = 0
+  for (const n of [4, 3, 2]) {
+    const context = before.slice(-n)
+    if (commonPairs.get(context)?.has(text)) { pair = 3.2; break }
+    if (text.length <= 2 && commonPairPrefixes.has(context + '\0' + text)) pair = Math.max(pair, 2.5)
+  }
+  if (!pair && commonPairs.get(last)?.has(text)) pair = last === '的' ? 1.9 : 2.8
+  else if (!pair && commonPairPrefixes.has(last + '\0' + text)) pair = last === '的' ? 1.6 : 2.3
   if (text.length !== 1 || !/[\u3400-\u9fff]/.test(last)) return pair
   if (!nextCharacters.has(last)) {
     const next = new Map<string, number>()
@@ -401,6 +664,40 @@ function fuzzyReadings(code: string) {
   return options
 }
 
+/**
+ * Split a committed sentence back into dictionary words, preferring few, long words.
+ * `changed` marks words that are not the dictionary's first choice for their spelling,
+ * i.e. homophones the user chose on purpose.
+ */
+export function segmentChoice(code: string, text: string) {
+  code = code.replace(/'/g, '')
+  if (code.length > 96 || text.length > 32 || text.length < 2 || !/^[\u3400-\u9fff]+$/.test(text)) return undefined
+  type Piece = { code: string; text: string; changed: boolean }
+  // best[i][a]: fewest pieces covering code[0, i) and text[0, a)
+  const best = new Map<number, { count: number; pieces: Piece[] }>()
+  best.set(0, { count: 0, pieces: [] })
+  const id = (i: number, a: number) => i * 64 + a
+  for (let i = 0; i < code.length; i++) {
+    for (let a = 0; a < text.length; a++) {
+      const from = best.get(id(i, a))
+      if (!from) continue
+      for (let j = i + 1; j <= Math.min(code.length, i + 24); j++) {
+        const words = lookup(code.slice(i, j))
+        if (!words) continue
+        for (let k = 0; k < words.length; k++) {
+          const word = words[k]
+          if (!text.startsWith(word.text, a)) continue
+          const key = id(j, a + word.text.length)
+          const count = from.count + 1
+          if ((best.get(key)?.count ?? Infinity) <= count) continue
+          best.set(key, { count, pieces: [...from.pieces, { code: word.code, text: word.text, changed: words[0].text !== word.text }] })
+        }
+      }
+    }
+  }
+  return best.get(id(code.length, text.length))?.pieces
+}
+
 export function isKnownEnglishInput(raw: string) {
   if (raw.includes("'")) return false
   const code = raw.toLowerCase()
@@ -408,6 +705,15 @@ export function isKnownEnglishInput(raw: string) {
 }
 
 export function candidates(raw: string, before: string, personal: PersonalWord[], correct: boolean, fuzzy = false): Candidate[] {
+  activeContext = scienceContext(before)
+  try {
+    return decodeCandidates(raw, before, personal, correct, fuzzy)
+  } finally {
+    activeContext = undefined
+  }
+}
+
+function decodeCandidates(raw: string, before: string, personal: PersonalWord[], correct: boolean, fuzzy: boolean): Candidate[] {
   const code = raw.replace(/'/g, '')
   const length = code.length
   const literal: Candidate = { text: raw, used: raw.length, code, kind: 'literal' }
@@ -427,20 +733,44 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
   }
 
   const learned: Index = new Map()
+  const shorthand: Array<{ word: Word; strength: number; whole: boolean }> = []
+  const swaps: Array<{ key: string; from: string; to: string }> = []
+  const day = today()
   let maxWordLength = 24, prefixCount = 0
   let custom = ''
-  for (const { text, code: spelling, uses, manual } of personal) {
+  for (const { text, code: spelling, uses, manual, at } of personal) {
     const key = spelling.includes("'") ? codeFor(spelling) : spelling
     const exact = key === code
     if (manual && exact && !custom) custom = text
+    // Habits fade: a choice made once long ago should not outrank the dictionary forever.
+    const habit = manual ? Math.max(1.5, strengthOf(uses, at, day)) : strengthOf(uses, at, day)
+    // Words and sentences learned from full pinyin are reachable by initials or a mix of
+    // initials and syllables. A whole match after one use; three-plus characters only need one.
+    if (!cuts.length && text.length >= 2 && key.length > code.length && length >= 2 && /^[\u3400-\u9fff]+$/.test(text)
+      && (manual || habit >= 0.8)) {
+      const match = abbreviates(code, key, text.length)
+      if (match && (match.whole || (text.length >= 3 && match.typed >= 2 && length >= 3))) {
+        // Two-character initials are ambiguous (zs: 这是 or 张三): a single use follows the dictionary's reading.
+        const leads = match.whole && (manual || text.length >= 3 || habit >= 1.2)
+        shorthand.push({ word: { text, code: key, lengths: '', weight: 0 }, strength: habit + (match.whole ? 1 : 0), whole: leads })
+      }
+    }
     const prefix = !exact && key.startsWith(code)
     if (prefix && ++prefixCount > 16) continue
     if (!prefix && !exact && (key.length < 2 || !code.includes(key))) continue
-    // A preferred character in isolation must not turn 世界 into 是接 inside a sentence.
-    const strength = Math.min(1.5, Math.log(uses))
-    const weight = exact ? (manual ? 23 : 19) + strength
+    const strength = Math.min(1.5, habit)
+    let weight = exact ? (manual ? 23 : 19) + strength
       : prefix ? (manual ? 12 : 10) + strength
       : text.length === 1 ? 8.5 + strength : (manual ? 12 : 10.4) + strength
+    if (!exact && !prefix && !manual && text.length > 1) {
+      // Inside a sentence, compete with the dictionary's own reading of the same syllables:
+      // one pick stays below it, repeated recent picks win.
+      const top = lookup(key)?.find(word => word.text !== text)?.weight
+      const rival = lookup(key)?.find(word => word.text !== text && word.text.length === text.length)
+      if (top !== undefined) weight = Math.max(weight, top + (habit - 1) * 5)
+      // A whole dictionary phrase (你好世界) can hide a learned word inside it; swap it afterwards.
+      if (rival && habit > 1) swaps.push({ key, from: rival.text, to: text })
+    }
     let lengths = !manual && text.length === 1 ? '' : undefined
     if (!manual && cuts.length && text.length > 1) {
       const reading = lookup(key)?.find(word => word.text === text && word.lengths !== undefined)
@@ -485,8 +815,10 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
         if (!allowed(word, i)) continue
         if (i === 0) leading.push(word)
         if (k >= 12 && !cuts.length) {
-          if (i === 0) continue
-          break
+          // A rare reading that the science context strongly favors (矩阵的 + 秩) still competes.
+          if (i === 0 && j === length && activeContext && scienceBonus(before, word.text) >= 4) { /* keep */ }
+          else if (i === 0) continue
+          else break
         }
         const beam = lattice[j] ??= []
         for (const prior of lattice[i]) {
@@ -568,7 +900,50 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
     for (const path of mixedPhrases(code, before)) completions.push({...path, whole:false})
   }
   const predictions = completions.sort((a, b) => b.score - a.score)
+  // A valid but low-frequency exact reading should yield to a strong, short
+  // completion of the same spelling (jinti → 今天). Keep the margin and
+  // frequency guards so a user's ordinary exact word remains stable.
+  const continuation = predictions.find(item => item.key.startsWith(code)
+    && item.key.length > length && item.key.length <= length + 3)
+  const continuationBeatsExact = correct && !!continuation && !!best
+    && !/[a-z]/i.test(best.text)
+    && (!exact.length || exact[0].weight < 7.5)
+    && continuation.score > best.score + 1.2
   const corrections: Array<Path & { key: string }> = []
+  // A single omitted vowel can invalidate the whole phrase lattice even though
+  // the corrected full spelling is already a dictionary entry (xin-xing →
+  // xian-xing). Probe that bounded class once before sentence repair runs.
+  // The bounded repair probes target the compact supplement/science index. The
+  // normal lattice already searches the large core/extension rows, so probing
+  // those rows for every generated edit would put a binary search in the hot path.
+  const hasExactSource = (key: string) => repairKeys.has(key)
+  if (correct && !cuts.length && !english && !exact.length && length >= 8 && length <= 32) {
+    for (const [variant, cost] of [...pinyinRepairs(code)].sort((a, b) => a[1] - b[1])) {
+      if (!hasExactSource(variant)) continue
+      const word = lookup(variant)?.find(item => item.text.length >= 2)
+      if (!word) continue
+      corrections.push({ key: variant, text: word.text, score: rank(word, before) - baseWeight - cost * 2.7 })
+    }
+    corrections.sort((a, b) => b.score - a.score)
+  }
+  // When a long input has no viable normal path, chain only the cheapest
+  // pinyin-specific edits and probe exact dictionary keys. This catches a
+  // dropped letter plus a nearby transposition without expanding the whole
+  // dictionary or running a general two-edit beam for every keystroke.
+  const hasNormalContinuation = predictions.some(item => item.key.startsWith(code) && item.key.length > length)
+  if (correct && !cuts.length && !english && !exact.length && !best && !hasNormalContinuation && length >= 12 && length <= 32) {
+    const firstEdits = [...pinyinRepairs(code)].sort((a, b) => a[1] - b[1]).slice(0, 12)
+    const seen = new Set<string>()
+    for (const [middle, firstCost] of firstEdits) {
+      for (const [variant, secondCost] of [...pinyinRepairs(middle)].sort((a, b) => a[1] - b[1]).slice(0, 24)) {
+        if (firstCost + secondCost > 2.8 || seen.has(variant) || !hasExactSource(variant)) continue
+        seen.add(variant)
+        const word = lookup(variant)?.find(item => item.text.length >= 2)
+        if (word) corrections.push({ key: variant, text: word.text, score: rank(word, before) - baseWeight - (firstCost + secondCost) * 2.7 })
+      }
+    }
+    corrections.sort((a, b) => b.score - a.score)
+  }
   const weakEnglishTail = best && !exact.length && /[\u3400-\u9fff][a-z]{4,}$/.test(best.text) && !mixedTerms.has(best.text.match(/[a-z]+$/)?.[0] || '')
   const possessiveTail = best?.text.match(/[\u3400-\u9fff]的([a-z]{3,})$/i)?.[1].toLowerCase() || ''
   const possessiveEnglish = possessiveTail && (mixedTerms.has(possessiveTail) || isEnglish(possessiveTail)) ? possessiveTail : ''
@@ -615,6 +990,87 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
     }
     corrections.sort((a, b) => b.score - a.score)
   }
+  // Repair the whole sentence only when normal decoding has no strong continuation;
+  // continuing the typed spelling is both cheaper and safer for an in-progress prefix.
+  const canContinue = predictions.some(item => item.whole && item.key.startsWith(code)
+    && item.key.length > length && item.key.length <= length + 3)
+  const hasTextContinuation = (text: string) => predictions.some(item => item.key.startsWith(code)
+    && item.key.length > length && item.key.length <= length + 3 && item.text.startsWith(text))
+  let sentenceRepair: RepairPath | undefined
+  if (correct && !cuts.length && !english && !knownEnglish && length >= 4 && length <= 40 && (!exact.length || exact[0].weight < 7) && length <= 32 && !possessiveEnglish && !/[a-z]/i.test(best?.text ?? '')) {
+    type Repair = RepairPath
+    // Each key extends the previous input, so earlier positions of the lattice are reused.
+    const reuse = repairLattice && repairLattice.before === before && repairLattice.revision === revision && code.startsWith(repairLattice.code)
+    const done = reuse ? repairLattice!.code.length : 0
+    const beams: Repair[][] = reuse ? repairLattice!.beams.slice(0, done + 1) : [[{ text: '', key: '', score: 0, edits: 0 }]]
+    const offerRepair = (beam: Repair[], item: Repair) => {
+      const same = beam.findIndex(other => other.text === item.text)
+      if (same >= 0) { if (beam[same].score >= item.score) return; beam.splice(same, 1) }
+      const sameEdits = beam.map((other, at) => ({ other, at })).filter(({ other }) => other.edits === item.edits)
+      if (sameEdits.length >= 3) {
+        const weakest = sameEdits.at(-1)!
+        if (weakest.other.score >= item.score) return
+        beam.splice(weakest.at, 1)
+      }
+      const pos = beam.findIndex(other => other.score < item.score)
+      beam.splice(pos < 0 ? beam.length : pos, 0, item)
+      if (beam.length > 8) beam.pop()
+    }
+    for (let i = Math.max(0, done - 12); i < length; i++) {
+      const from = beams[i]
+      if (!from?.length) continue
+      for (let j = Math.max(i + 1, done + 1); j <= Math.min(length, i + 12); j++) {
+        const segment = code.slice(i, j)
+        const options = new Map<Word, number>()
+        for (const word of lookup(segment)?.slice(0, 4) ?? []) options.set(word, 0)
+        if (segment.length >= 2 && segment.length <= 7) {
+          let repairs = repairOptions.get(segment)
+          if (!repairs) {
+            // Keep the best three distinct repaired words for this segment.
+            const found = new Map<Word, number>()
+            for (const [variant, cost] of pinyinRepairs(segment)) {
+              const word = lookup(variant)?.[0]
+              if (word && word.weight > 6 && cost < (found.get(word) ?? Infinity)) found.set(word, cost)
+            }
+            repairs = [...found].sort((a, b) => (b[0].weight - b[1] * 2.7) - (a[0].weight - a[1] * 2.7)).slice(0, 3)
+            boundedSet(repairOptions, segment, repairs, 4000)
+          }
+          for (const [word, cost] of repairs) if (!options.has(word)) options.set(word, cost)
+        }
+        if (!options.size) continue
+        const beam = beams[j] ??= []
+        for (const prior of from) {
+          const left = before.slice(-4) + prior.text
+          for (const [word, cost] of options) {
+            const edits = prior.edits + (cost ? 1 : 0)
+            if (edits > 2) continue
+            // A repair that yields a lone character is weak evidence (wozi → 我在 vs 我知道).
+            const score = prior.score + rank(word, left) - baseWeight - cost * 2.7 - (cost ? (word.text.length === 1 ? 2.7 : 1.2) : 0)
+            if (beam.length === 8 && beam[7].score >= score) continue
+            // A repair near the end of the input may just be a syllable still being typed.
+            let same = 0
+            while (same < segment.length && segment[same] === word.code[same]) same++
+            offerRepair(beam, { text: prior.text + word.text, key: prior.key + word.code, score, edits, tail: cost > 0 && same >= segment.length - 2 })
+          }
+        }
+      }
+    }
+    // Finishing the last syllable is a completion, which predictions already offer.
+    repairLattice = { code, before, revision, beams }
+    const found = beams[length]?.find(item => item.edits > 0 && item.text !== best?.text && !item.key.startsWith(code))
+    // If the repaired spelling is itself one dictionary entry, use that entry's
+    // canonical Han text instead of the beam's accidental word segmentation
+    // (tezhengxiangliang must become 特征向量, not 特征想两).
+    if (found) {
+      const exactWords = lookup(found.key)
+      const exactText = exactWords?.find(word => word.text.length === found.text.length)?.text
+        ?? (exactWords?.length === 1 ? exactWords[0].text : undefined)
+      if (exactText) found.text = exactText
+    }
+    // While a word is still being typed, completing it beats repairing it (jinti → 今天, not 今日).
+    const completing = predictions.some(item => item.whole && item.key.length > length && item.key.length <= length + 3 && item.score > (found?.score ?? Infinity) - 4)
+    if (found && !completing) sentenceRepair = found
+  }
   if (correct && !cuts.length && !english && (!best || weakEnglishTail) && length >= 4) {
     const bridge = (end: number, tail: Path) => {
       for (let i = Math.max(0, end - 16); i <= end - 3; i++) {
@@ -659,9 +1115,14 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
     corrections.sort((a, b) => b.score - a.score)
   }
 
+  const continuationWins = continuationBeatsExact && (!corrections[0] || continuation!.score > corrections[0].score + 1.2)
   const addPrediction = (item: typeof predictions[number]) => push(item.text, item.key, raw.length, 'prediction')
   const addCorrection = (item: typeof corrections[number]) => push(item.text, item.key, raw.length, 'correction')
   if (custom) push(custom)
+  shorthand.sort((a, b) => b.strength - a.strength)
+  // Whole matches lead; a learned phrase that the input only begins follows the typed reading.
+  for (const { word } of shorthand.filter(item => item.whole).slice(0, 2)) push(word.text, word.code, raw.length, 'prediction')
+  const started = shorthand.filter(item => !item.whole).slice(0, 2)
   const alias = mathAliases[code]
   if (!exact.length && typeof alias === 'string') push(alias)
   if (english) push(raw, code, raw.length, 'literal')
@@ -671,18 +1132,38 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
     else push(abbreviations[code])
   }
   if (!best && mixed.length && mixed[0] === predictions[0] && mixed[0].text.length >= 3 && length >= 5 && mixed[0].score > (corrections[0]?.score ?? -Infinity) + 1) addPrediction(mixed[0])
-  if (best && !exact.length && corrections[0] && corrections[0].score > best.score + (weakEnglishTail ? 3 : 4)) addCorrection(corrections[0])
+  if (best && !exact.length && !canContinue && !continuationWins && corrections[0] && !(corrections[0].key.length < length && hasTextContinuation(corrections[0].text)) && corrections[0].score > best.score + (weakEnglishTail ? 3 : 4)) addCorrection(corrections[0])
+  // A doubled last letter that still reads (nihaoo → 你好哦) stays as typed; the repair comes second.
+  // The last syllable may still be in progress (jinti, dite), so a repair there never takes first place.
+  if (sentenceRepair && !(sentenceRepair.key.length < length && hasTextContinuation(sentenceRepair.text)) && !(best && (sentenceRepair.tail || /(.)\1$/.test(code))) && sentenceRepair.score > (best ? best.score + 2.5 : Math.max(predictions[0]?.score ?? -Infinity, corrections[0]?.score ?? -Infinity) + 1.5)) addCorrection(sentenceRepair)
+  // A leading-syllable omission has no completion to compete with; let the
+  // repaired full word beat a shorter single-character correction (ihao → 你好).
+  if (!best && !predictions.length && sentenceRepair && sentenceRepair.key.length > length
+    && sentenceRepair.score >= (corrections[0]?.score ?? -Infinity) - 1.2) addCorrection(sentenceRepair)
   if (!best && predictions[0]?.whole && predictions[0].key.startsWith(code) && predictions[0].key.length <= length + 2 && code.endsWith(code.slice(-1).repeat(2))) addPrediction(predictions[0])
   if (best) {
-    const likely = predictions.find((p) => p.whole && p.key.length === length + 1)
-    if (!exact.length && likely && likely.score > best.score + 1) addPrediction(likely)
+    if (continuationBeatsExact) addPrediction(continuation!)
+    let personalized = best.text
+    for (const { key, from, to } of swaps) {
+      if (code.split(key).length === 2 && personalized.split(from).length === 2) personalized = personalized.replace(from, to)
+    }
+    if (personalized !== best.text) push(personalized)
     push(best.text)
+  }
+  if (best) {
+    // A plausible repair is worth the second slot even when the typed reading is valid.
+    if (sentenceRepair && !(sentenceRepair.key.length < length && hasTextContinuation(sentenceRepair.text)) && sentenceRepair.score > best.score - 2) addCorrection(sentenceRepair)
   }
   if (fuzzy && !english && !cuts.length && length >= 2 && length <= 20) {
     const alternatives = [...fuzzyReadings(code)].flatMap(key => lookup(key)?.slice(0, 2) || [])
     alternatives.sort((a, b) => rank(b, before) - rank(a, before))
     if (!best && !list.length && predictions.length) addPrediction(predictions[0])
-    for (const word of alternatives.slice(0, 2)) push(word.text, word.code, raw.length, 'fuzzy')
+    for (const word of alternatives.slice(0, 2)) {
+      // Automatic repair may already show this reading; with fuzzy pinyin on, label it as such.
+      const shown = list.find(item => item.text === word.text && item.kind === 'correction')
+      if (shown) shown.kind = 'fuzzy'
+      else push(word.text, word.code, raw.length, 'fuzzy')
+    }
   }
   if (correct && !english && !cuts.length && !exact.length && length >= 4 && length <= 24) {
     const reduced = code.replace(/([a-z])\1/g, '$1')
@@ -700,7 +1181,7 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
   if (best) predictions.filter((p) => p.whole && p.text.startsWith(best.text) && p.text.length > best.text.length).slice(0, 2).forEach(addPrediction)
   const latinTerm = mixedTerms.get(code)
   if (latinTerm) push(latinTerm)
-  if (!best && corrections.length && (!predictions.length || corrections[0].score >= predictions[0].score - 0.4)) addCorrection(corrections[0])
+  if (!best && corrections.length && !(corrections[0].key.length < length && hasTextContinuation(corrections[0].text)) && (!predictions.length || corrections[0].score >= predictions[0].score - 0.4)) addCorrection(corrections[0])
   if (!best) predictions.slice(0, 2).forEach(addPrediction)
   for (const word of exact.slice(0, 6)) push(word.text)
   const repaired = new Set<string>()
@@ -717,5 +1198,18 @@ export function candidates(raw: string, before: string, personal: PersonalWord[]
   predictions.filter((p) => !best || p.whole).forEach(addPrediction)
   if (best) mixed.forEach(addPrediction)
   if (!seen.has(raw)) list.splice(Math.min(8, list.length), 0, literal)
+  // Offer the repaired spelling itself, so a partial repair can be finished by picking words as usual.
+  const fix = list.find(item => item.kind === 'correction' && item.used === raw.length)
+  if (fix && !cuts.length && fix.code !== code && /^[a-z]+$/.test(fix.code)) {
+    const spelled = spell(fix.code, fix.text.length)
+    if (spelled) list.splice(Math.min(Math.max(list.indexOf(fix) + 1, 2), list.length), 0, { text: fix.code, label: spelled, code: fix.code, used: raw.length, kind: 'respell' })
+  }
+  // A learned phrase that the input only begins goes second, after the reading of what was typed.
+  for (const { word } of started.reverse()) {
+    const at = list.findIndex(item => item.text === word.text)
+    if (at >= 0 && at <= 1) continue
+    const item: Candidate = at >= 0 ? list.splice(at, 1)[0] : { text: word.text, used: raw.length, code: word.code, kind: 'prediction' }
+    list.splice(Math.min(1, list.length), 0, item)
+  }
   return list
 }

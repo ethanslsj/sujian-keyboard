@@ -2,7 +2,7 @@
 
 一把可以在 Android 的聊天框、笔记和搜索栏里使用的中文键盘。灰白键面配蓝色首选词，数理模式固定显示常用运算符和括号。拼音、英文、数理和默认普通话听写都可离线使用，也可选择 Android 系统中英文语音识别。
 
-**[下载素键 2.6.0 · ARM64 手机](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.6.0/Sujian-2.6.0-arm64-v8a.apk)**　[通用 APK](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.6.0/Sujian-2.6.0-universal.apk)　[全部安装包和发布说明](https://github.com/ethanslsj/sujian-keyboard/releases/tag/v2.6.0)　[SHA-256 校验文件](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.6.0/SHA256SUMS-2.6.0.txt)　[报告问题](https://github.com/ethanslsj/sujian-keyboard/issues)
+**[下载素键 2.7.0 · ARM64 手机](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.7.0/Sujian-2.7.0-arm64-v8a.apk)**　[通用 APK](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.7.0/Sujian-2.7.0-universal.apk)　[全部安装包和发布说明](https://github.com/ethanslsj/sujian-keyboard/releases/tag/v2.7.0)　[SHA-256 校验文件](https://github.com/ethanslsj/sujian-keyboard/releases/download/v2.7.0/SHA256SUMS-2.7.0.txt)　[报告问题](https://github.com/ethanslsj/sujian-keyboard/issues)
 
 多数近年的 Android 手机可选 ARM64 版。拿不准设备架构就选通用版。每个安装包都包含完整的离线词库和普通话听写模型，只需安装一个。浏览器的网页输入框保留剪贴板、学习和语音工具，密码及系统明确标记为私密的输入框除外。
 
@@ -22,7 +22,9 @@
 
 ## 混拼和数理词库
 
-2.6.0 支持用常用简拼开头，再接一串全拼。试试 `wzshangban` →「我在上班」、`wzxuexishuxue` →「我在学习数学」。需要分开读时可以输入 `ji'an` →「吉安」。
+用常用简拼开头，再接一串全拼。试试 `wzshangban` →「我在上班」、`wzxuexishuxue` →「我在学习数学」。需要分开读时可以输入 `ji'an` →「吉安」。
+
+输入「矩阵的」后可直接选「秩」「迹」，也可以打 `zhi` 或 `ji`。输错几个字母时，点「改拼音」可保留待选状态，检查修复后的整串拼音。用全拼选过「我在开会」后，试试输入 `wzkh` 或 `wzkaihui`。
 
 同一个词里可以混用首字母、部分拼音和完整音节。逐键输入 `xxkj` → `xxkji` → `xxkjia` → `xxkjian`，默认前两项都会保留「线性空间」和「信息空间」。经常选用的词会按本机学习记录调整顺序。也可以用 `x'x'k'jian` 明确分隔音节。
 
@@ -60,7 +62,7 @@
 
 ## 离线与隐私
 
-Android APK 未申请联网权限。66,685 条基础记录、526,489 条扩展记录和普通话语音模型随包提供。扩展词库在 APK 中约占 3.65 MiB，默认启用。首次加载期间可先使用基础词库，点「仅用基础词库」可停用扩展。来源链接会交给外部浏览器打开。
+Android APK 未申请联网权限。66,736 条基础记录、526,489 条扩展记录和普通话语音模型随包提供。扩展词库在 APK 中约占 3.65 MiB，默认启用。首次加载期间可先使用基础词库，点「仅用基础词库」可停用扩展。来源链接会交给外部浏览器打开。
 
 内置识别在本机处理。启用系统语音服务时，声音交由 Android 服务处理，服务可能联网。密码框、数字框、隐私会话或还有待选拼音时不启动听写。隐藏键盘或切换输入框会中止听写，未确认的文字会被丢弃。
 
@@ -68,7 +70,7 @@ Android APK 未申请联网权限。66,685 条基础记录、526,489 条扩展�
 
 最多保留 50 条，可固定 5 条。未固定的文字 24 小时后过期，素键不在使用时到期的记录在下次正常使用时清理。清空或关闭历史会移除全部条目，包括固定项，系统剪贴板不受影响。独立网页版只记录在本页编辑区、排版预览与输入助手中复制、剪切或粘贴的文字，刷新或关闭页面后清除。
 
-系统键盘将待选拼音保留在候选栏，确认后写入当前应用。为处理退格和移动光标，它会在内存中跟踪本次编辑，必要时读取光标前的一小段文字。系统键盘不保存正文草稿。默认会在本机记录选中的短词和确认保留的拼写。设置 → 本地模式可关闭学习，个人词库可单独删除或清空。
+系统键盘将待选拼音保留在候选栏，确认后写入当前应用。为处理退格和移动光标，它会在内存中跟踪本次编辑，必要时读取光标前的一小段文字。系统键盘不保存正文草稿。默认在本机记录选中的短词、确认保留的拼写和常用搭配，近期使用的内容排名更靠前。设置 → 本地模式可关闭学习，清空个人词库会一并删除联想习惯。
 
 点工具栏盾牌进入「本次不学习」，当前输入框会暂停个人词库、学习、英文自动纠错和剪贴板记录。此时仍可粘贴已有条目和手动听写，再点一次盾牌可恢复。对于应用标记的密码框，素键直接输入字符，关闭选词、按键放大和学习。此识别依赖目标应用正确标记输入框。笔记的「本地输入」按钮可进入独立的无痕编辑区，退出时清空临时内容。普通笔记默认也不保存草稿。
 

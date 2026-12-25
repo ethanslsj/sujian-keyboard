@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import { createServer } from 'vite'
+
+// Use Vite's TS and raw text loaders so tests exercise the exact bundled dictionaries.
+const vite = await createServer({
+  configFile: false, logLevel: 'silent', appType: 'custom',
+  server: { middlewareMode: true, hmr: false, watch: null },
+  optimizeDeps: { noDiscovery: true },
+})
+after(() => vite.close())
+const { candidates, installExtension, predictNext, setPersonalPairs, segmentChoice } = await vite.ssrLoadModule('/src/ime.ts')
+const { remember, rememberPair } = await vite.ssrLoadModule('/src/preferences.ts')
+
+const today = () => Math.floor(Date.now() / 86400000)
+const top = (raw, before = '', personal = []) => candidates(raw, before, personal, true)[0].text
+const repeat = (n, step, start) => { let value = start; for (let i = 0; i < n; i++) value = step(value); return value }
+
+test('predictNext avoids junk continuations without personal data', () => {
+  const banned = {
+    '打开': ['始', '发', '心', '展', '放'],
+    '这个': ['月', '性', '股'],
+    '老师': ['傅', '兄', '父'],
+    '我在': ['线', '于', '此'],
+    '辛苦了': ['解'],
+  }
+  for (const [context, bad] of Object.entries(banned)) {
+    const result = predictNext(context)
+    for (const word of bad) assert.ok(!result.includes(word), `predictNext(${context}) should not contain ${word}: ${result}`)
+  }
+  const contexts = ['我', '我们', '今天', '谢谢', '明天', '因为', '学习', '问题', '可以', '工作', '天气', '好的', '打开', '这个', '我在']
+  for (const context of contexts) {
+    const result = predictNext(context)
+    assert.ok(Array.isArray(result), context)
+    assert.ok(result.length <= 6, `${context}: ${result}`)
+    assert.equal(new Set(result).size, result.length, `${context} has duplicates: ${result}`)
+    for (const word of result) {
+      assert.equal(typeof word, 'string')
+      assert.ok(word.length > 0 && word.length <= 6, `${context}: bad item ${word}`)
+    }
+  }
+  assert.ok(predictNext('今天').includes('天气'))
+})
+
+test('learned pairs drive next-word prediction', () => {
+  const pairs = repeat(3, p => rememberPair(p, '我在', '开会'), [])
+  assert.equal(predictNext('我在', pairs)[0], '开会')
+  assert.equal(predictNext('今天我在', pairs)[0], '开会')
+  const tired = rememberPair([], '辛苦', '休息')
+  assert.ok(predictNext('好辛苦', tired).includes('休息'))
+})
+
+test('rememberPair ignores non-Han context and non-Han text', () => {
+  const pairs = rememberPair([], '我在', '开会')
+  assert.equal(rememberPair(pairs, 'abc', '开会'), pairs)
+  assert.equal(rememberPair(pairs, '我在', 'hello'), pairs)
+})
+
+test('learned pairs boost candidates in context', () => {
+  try {
+    const pairs = repeat(4, p => rememberPair(p, '下午', '公示'), [])
+    setPersonalPairs(pairs)
+    assert.equal(top('gongshi', '下午'), '公示')
+    setPersonalPairs([])
+    assert.equal(top('gongshi', '下午'), '公式')
+  } finally {
+    setPersonalPairs([])
+  }
+})
+
+test('repeatedly learned words enter sentences, a single pick does not', () => {
+  const words = repeat(3, w => remember(w, 'shijie', '视界'), [])
+  assert.equal(top('nihaoshijie', '', words), '你好视界')
+  const once = remember([], 'shijie', '视界')
+  assert.equal(top('nihaoshijie', '', once), '你好世界')
+})
+
+test('old personal words decay', () => {
+  const stale = repeat(3, w => remember(w, 'shijie', '视界', false, today() - 400), [])
+  assert.equal(top('nihaoshijie', '', stale), '你好世界')
+  const fresh = repeat(3, w => remember(w, 'shijie', '视界', false, today()), [])
+  assert.equal(top('nihaoshijie', '', fresh), '你好视界')
+})
+
+test('personal words are reachable by initials', () => {
+  const words = repeat(3, w => remember(w, 'zhangsan', '张三'), [])
+  const texts = candidates('zs', '', words, true).slice(0, 3).map(c => c.text)
+  assert.ok(texts.includes('张三'), texts.join(' '))
+  assert.equal(top('zs'), '这是')
+})
+
+test('dictionary ranking is unchanged without personal data', () => {
+  assert.equal(top('shijie'), '世界')
+  assert.equal(top('nihao'), '你好')
+})
+
+test('science context continues terms and picks technical homophones', () => {
+  assert.deepEqual(predictNext('矩阵的').slice(0, 2), ['秩', '迹'])
+  assert.ok(predictNext('质点的').includes('力'))
+  assert.ok(predictNext('微分方程').includes('的解'))
+  assert.ok(predictNext('由').includes('定义'))
+  // Everyday text keeps everyday suggestions.
+  assert.ok(predictNext('我的').includes('朋友'))
+  assert.equal(top('zhi', '矩阵的'), '秩')
+  assert.equal(top('ji', '矩阵的'), '迹')
+  assert.equal(top('jie', '方程的'), '解')
+  assert.equal(top('gen', '方程的'), '根')
+  assert.equal(top('jie', '今天的'), '接')
+  assert.equal(top('shi', '我觉得'), '是')
+})
+
+test('a committed sentence splits into words and marks chosen homophones', () => {
+  assert.deepEqual(segmentChoice('nihaoshijie', '你好视界').map(p => [p.text, p.changed]), [['你好', false], ['视界', true]])
+  assert.deepEqual(segmentChoice('woxiangshuruyigeshuxuegongshi', '我想输入一个数学公示').at(-1), { code: 'gongshi', text: '公示', changed: true })
+  assert.equal(segmentChoice('nihao', 'hello'), undefined)
+})
+
+test('pinyin slips are repaired across a whole sentence', () => {
+  for (const [typo, target] of [
+    ['woxianshuruyigeshuxuegongshi', '我想输入一个数学公式'],
+    ['haodewozidaole', '好的我知道了'],
+    ['zongguo', '中国'],
+    ['woyaoquhuochezan', '我要去火车站'],
+  ]) {
+    const options = candidates(typo, '', [], true).slice(0, 3).map(c => c.text)
+    assert.ok(options.includes(target), `${typo} → ${options}`)
+  }
+  // Clean input and a typed particle stay as typed.
+  assert.equal(top('woxiangshuruyigeshuxuegongshi'), '我想输入一个数学公式')
+  assert.equal(top('nihao'), '你好')
+  assert.equal(candidates('zongguo', '', [], false)[0].kind, undefined)
+})
+
+test('words learned from full pinyin come back from initials and mixed spellings', () => {
+  let words = remember([], 'wozaikaihui', '我在开会')
+  words = remember(words, 'xinkule', '辛苦了')
+  words = remember(words, 'mingtianxiawusandiankaihui', '明天下午三点开会')
+  for (const code of ['wzkh', 'wzkaihui', 'wozaikh', 'wozkh']) assert.equal(top(code, '', words), '我在开会', code)
+  assert.equal(top('xkl', '', words), '辛苦了')
+  assert.equal(top('mtxwsdkh', '', words), '明天下午三点开会')
+  // Typing only the start of a learned sentence offers it second, after the plain reading.
+  assert.equal(candidates('mtxw', '', words, true)[1].text, '明天下午三点开会')
+  // A two-character word picked once does not take over its ambiguous initials.
+  const once = remember([], 'zhangsan', '张三')
+  assert.equal(top('zs', '', once), '这是')
+  assert.ok(candidates('zs', '', once, true).slice(0, 3).some(c => c.text === '张三'))
+  assert.equal(top('zs', '', remember(once, 'zhangsan', '张三')), '张三')
+})
+
+test('a repaired sentence also offers its corrected pinyin', () => {
+  const options = candidates('woxihuanchigngguo', '', [], true)
+  const respell = options.find(c => c.kind === 'respell')
+  assert.equal(respell?.text, 'woxihuanchigangguo')
+  assert.equal(respell?.label, "wo'xi'huan'chi'gang'guo")
+  assert.ok(options.indexOf(respell) <= 3)
+  assert.ok(!candidates('nihao', '', [], true).some(c => c.kind === 'respell'))
+})
+
+const prefixes = [
+  ['jinti', '今天'], ['jintia', '今天'], ['wojint', '我今天'],
+  ['wojintianxiangquc', '我今天想去吃'], ['wojintianxiangquchaoshim', '我今天想去超市买'],
+  ['mingtianzaoshan', '明天早上'], ['zheshiyigejianda', '这是一个简单'],
+  ['woyaoquhuochezha', '我要去火车站'], ['shuxuefenx', '数学分析'],
+]
+
+function checkPrefixes() {
+  for (const [code, expected] of prefixes) {
+    const [first] = candidates(code, '', [], true)
+    assert.notEqual(first.kind, 'correction', code)
+    assert.equal(first.text, expected, code)
+    assert.equal(first.used, code.length)
+    assert.ok(first.code.startsWith(code), code)
+  }
+  assert.equal(top('jinti', '', remember([], 'jinti', '近体')), '近体')
+  assert.equal(top('nihaoo'), '你好哦')
+  assert.equal(top('shurufaa'), '输入法啊')
+}
+
+function checkRepairs() {
+  for (const [raw, key, text] of [
+    ['ihao', 'nihao', '你好'], ['xinxingdaishu', 'xianxingdaishu', '线性代数'],
+    ['tezhegxiangliagn', 'tezhengxiangliang', '特征向量'], ['jifenxxaixian', 'jifenxiaxian', '积分下限'],
+  ]) {
+    const choices = candidates(raw, '', [], true)
+    assert.equal(choices[0].text, text, raw)
+    assert.equal(choices[0].code, key, raw)
+    assert.equal(choices[0].used, raw.length)
+    assert.ok(choices.some(c => c.kind === 'respell' && c.code === key), raw)
+    assert.ok(choices.some(c => c.kind === 'literal' && c.text === raw), raw)
+    assert.ok(!candidates(raw, '', [], false).some(c => c.kind === 'correction' || c.kind === 'respell'))
+  }
+}
+
+test('strong pinyin continuations do not get replaced by sentence repair', checkPrefixes)
+test('omissions and multiple slips recover a whole dictionary term', checkRepairs)
+test('extended dictionary keeps coherent prefixes and whole-word repairs', () => {
+  const pack = JSON.parse(gunzipSync(readFileSync(new URL('../public/dictionaries/extended.json.gz', import.meta.url))))
+  try {
+    installExtension(pack.dictionary, pack.hints)
+    checkPrefixes()
+    checkRepairs()
+  } finally { installExtension('') }
+})

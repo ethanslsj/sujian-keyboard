@@ -33,24 +33,37 @@ export class SortedRows {
   }
 
   row(index: number) {
-    return index < this.length ? this.text.slice(this.offsets[index], this.offsets[index + 1] - 1) : ''
+    return index >= 0 && index < this.length ? this.text.slice(this.offsets[index], this.offsets[index + 1] - 1) : ''
   }
 
   starts(index: number, tag: string) {
-    return index < this.length && this.text.startsWith(tag, this.offsets[index])
+    return index >= 0 && index < this.length && this.text.startsWith(tag, this.offsets[index])
   }
 
   find(tag: string) {
+    return this.search(tag, false)
+  }
+
+  /** First row starting with key + ' ', or -1. Pass the key without the separator. */
+  findExact(key: string) {
+    return this.search(key, true)
+  }
+
+  private search(tag: string, exact: boolean) {
     let left = 0, right = this.length
     let skip = 0
     if (this.prefixes.length && tag.length >= 3) {
       const index = this.prefix(tag, 0)
-      if (index >= 0 && this.prefixes[index + 1]) {
-        left = this.prefixes[index]
-        right = this.prefixes[index + 1]
-        skip = 3
+      if (index >= 0) {
+        const end = this.prefixes[index + 1]
+        if (end) {
+          left = this.prefixes[index]
+          right = end
+          skip = 3
+        } else if (exact) return -1 // A lower bound still needs the insertion point.
       }
     }
+    let match = -1
     while (left < right) {
       const middle = (left + right) >>> 1
       const offset = this.offsets[middle]
@@ -58,9 +71,14 @@ export class SortedRows {
       for (let index = skip; index < tag.length && !difference; index++) {
         difference = this.text.charCodeAt(offset + index) - tag.charCodeAt(index)
       }
+      // Compare a virtual space instead of allocating a tagged string for every typo.
+      if (exact && difference === 0) {
+        difference = this.text.charCodeAt(offset + tag.length) - 32
+        if (difference === 0) match = middle
+      }
       if (difference < 0) left = middle + 1
       else right = middle
     }
-    return left
+    return exact ? match : left
   }
 }
