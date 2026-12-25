@@ -9,8 +9,10 @@ import java.io.InputStream;
 import java.nio.file.Files;
 
 public final class SpeechProbe extends Instrumentation {
+    private boolean updates;
     @Override public void onCreate(Bundle options) {
         super.onCreate(options);
+        updates = options != null && "true".equals(options.getString("updates"));
         start();
     }
 
@@ -18,6 +20,12 @@ public final class SpeechProbe extends Instrumentation {
         Bundle output = new Bundle();
         int code = Activity.RESULT_CANCELED;
         try {
+            if (updates) {
+                UpdateProbe.run();
+                output.putString("updates", "ok");
+                finish(Activity.RESULT_OK, output);
+                return;
+            }
             // Simulate interrupted installation without modifying the real model.
             File root = Files.createTempDirectory(getTargetContext().getCacheDir().toPath(), "probe-").toFile();
             ContextWrapper isolated = new ContextWrapper(getTargetContext()) {

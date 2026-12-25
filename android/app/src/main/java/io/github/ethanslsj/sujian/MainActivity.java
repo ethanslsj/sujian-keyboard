@@ -23,6 +23,7 @@ import android.widget.TextView;
 
 public final class MainActivity extends Activity {
     private static final int INK = 0xff14161b, MUTED = 0xff606778, BLUE = 0xff235fe2;
+    private AppUpdates updates;
     private TextView status, enable, choose;
     private InputMethodManager manager;
 
@@ -87,6 +88,8 @@ public final class MainActivity extends Activity {
         add(body, icon, 48, 0);
         label(body, "素键", 32, INK, 13).setTypeface(Typeface.DEFAULT_BOLD);
         label(body, "中文、英文和数理公式，一把键盘。", 15, MUTED, 4);
+        TextView notice = action(body, "", true, () -> scroll.smoothScrollTo(0, body.getHeight()));
+        notice.setVisibility(View.GONE);
         status = label(body, "", 14, BLUE, 26);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         enable = action(body, "1    启用素键", true, () -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
@@ -107,6 +110,31 @@ public final class MainActivity extends Activity {
         action(body, "打开笔记与公式预览   ›", false, () -> notebook(false));
         action(body, "键盘设置与个人词库   ›", false, () -> notebook(true));
         label(body, "离线输入  ·  词库随包安装\n密码框关闭学习和按键预览。试打内容不会保存。", 13, MUTED, 20);
+        label(body, "软件更新", 15, INK, 24).setTypeface(Typeface.DEFAULT_BOLD);
+        TextView info = label(body, "", 14, BLUE, 8);
+        info.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        TextView update = action(body, "检查更新", false, () -> {});
+        TextView recheck = label(body, "重新检查", 14, BLUE, 4);
+        recheck.setMinHeight(dp(44));
+        recheck.setGravity(Gravity.CENTER_VERTICAL);
+        recheck.setOnClickListener(v -> updates.check());
+        updates = new AppUpdates(this, info, update, notice, recheck);
+        android.widget.Switch auto = new android.widget.Switch(this);
+        auto.setText("自动检查新版本");
+        auto.setTextColor(INK);
+        auto.setTextSize(15);
+        auto.setChecked(updates.automatic());
+        auto.setOnCheckedChangeListener((view, enabled) -> updates.automatic(enabled));
+        add(body, auto, 50, 6);
+        label(body, "开启后，每天首次打开此页时检查 GitHub 正式版。不会上传输入内容，下载和安装均需确认。", 13, MUTED, 0);
+        TextView releases = label(body, "查看 GitHub 发布页  ↗", 14, BLUE, 6);
+        releases.setMinHeight(dp(48));
+        releases.setGravity(Gravity.CENTER_VERTICAL);
+        releases.setOnClickListener(v -> {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(UpdateClient.PAGE + "latest"))); }
+            catch (android.content.ActivityNotFoundException ignored) { info.setText("请先安装浏览器"); }
+        });
+        updates.start();
         setContentView(scroll);
         body.requestFocus();
         Runnable showField = () -> {
@@ -140,7 +168,11 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         refreshState();
+        updates.resume();
     }
+
+    @Override protected void onPause() { updates.pause(); super.onPause(); }
+    @Override protected void onDestroy() { updates.close(); super.onDestroy(); }
 
     private void refreshState() {
         ComponentName component = new ComponentName(this, KeyboardService.class);
