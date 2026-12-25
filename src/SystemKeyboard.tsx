@@ -102,7 +102,7 @@ function Board({ session }: { session: Session }) {
       {!clips.open && <Reselect input={input} />}
       {showMic && <button aria-label="语音听写" onClick={() => voiceAllowed ? send('voiceStart', session.id) : setOfferSystem(true)}><Mic size={17}/></button>}
       {doc.text.includes('□') && <button className="format-switch" onClick={() => input.press('nextSlot')}>下一格</button>}
-      {layout === 'math' && <button className="format-switch" aria-label="切换数学输出格式" onClick={() => { if (settings.latex) input.leaveMath(); preferences.setSettings(old => ({ ...old, latex: !old.latex })) }}>{settings.latex ? 'LaTeX' : '符号'} ⇄</button>}
+      {layout === 'math' && <button className="format-switch" aria-label="切换数学输出格式" onClick={() => { input.leaveMath(); preferences.setSettings(old => ({ ...old, latex: !old.latex })) }}>{settings.latex ? 'LaTeX' : '符号'} ⇄</button>}
       <ClipboardButton clips={clips} />
       {!session.privateField && !session.numeric && <button aria-pressed={temporary} aria-label={temporary ? '恢复个人词库' : '本次不学习'} title="暂停学习、个人词库、英文自动纠错和剪贴板记录" onClick={() => setTemporary(!temporary)}>{temporary ? <ShieldOff size={17} color="var(--accent)"/> : <ShieldCheck size={17}/>}</button>}
       {!session.secret && <button aria-label="键盘设置" onClick={() => send('settings', session.id)}><Settings size={16}/></button>}

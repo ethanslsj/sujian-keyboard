@@ -12,11 +12,24 @@ const vite = await createServer({
 })
 after(() => vite.close())
 const { candidates, installExtension, predictNext, setPersonalPairs, segmentChoice } = await vite.ssrLoadModule('/src/ime.ts')
-const { remember, rememberPair } = await vite.ssrLoadModule('/src/preferences.ts')
+const { remember, rememberPair, mergeMemory, memoryBackup, validPairs, pairLimit } = await vite.ssrLoadModule('/src/preferences.ts')
+const { formulas, searchFormulas } = await vite.ssrLoadModule('/src/math.ts')
+const { suggestEmoji } = await vite.ssrLoadModule('/src/emoji.ts')
 
 const today = () => Math.floor(Date.now() / 86400000)
 const top = (raw, before = '', personal = []) => candidates(raw, before, personal, true)[0].text
 const repeat = (n, step, start) => { let value = start; for (let i = 0; i < n; i++) value = step(value); return value }
+
+test('semantic emoji match the current phrase and respect negation and boundaries', () => {
+  assert.equal(suggestEmoji('祝你生日快乐呀！')[0], '🎂')
+  assert.equal(suggestEmoji('今天好开心啊')[0], '😊')
+  assert.equal(suggestEmoji('今天不开心。')[0], '😢')
+  assert.equal(suggestEmoji('我想喝奶茶')[0], '🧋')
+  assert.equal(suggestEmoji('good NIGHT! ')[0], '🌙')
+  for (const text of ['不喜欢', '不太高兴', 'unhappy😢', 'not great', 'sushi', 'example.com/hi', '谢谢\n']) {
+    assert.deepEqual(suggestEmoji(text), [], text)
+  }
+})
 
 test('predictNext avoids junk continuations without personal data', () => {
   const banned = {
@@ -42,6 +55,56 @@ test('predictNext avoids junk continuations without personal data', () => {
     }
   }
   assert.ok(predictNext('今天').includes('天气'))
+})
+
+test('specific contexts, technical prefixes and personal phrases outrank ambiguous tails', () => {
+  const pairs = rememberPair(repeat(7, p => rememberPair(p, '周一下午', '例会'), []), '周五下午', '团建')
+  assert.equal(predictNext('计划周五下午', pairs)[0], '团建')
+  assert.equal(predictNext('周一下午', pairs)[0], '例会')
+  const words = remember([], 'wozhengzailushang', '我正在路上', true)
+  assert.equal(predictNext('他说我正在', [], words)[0], '路上')
+  assert.deepEqual(predictNext('我正。在', [], words), predictNext('在'))
+  for (const [prefix, end] of [['数学分', '析'], ['微分方', '程'], ['泰勒展', '开'], ['不定积', '分']]) {
+    assert.equal(predictNext('学习' + prefix)[0], end)
+  }
+  assert.ok(predictNext('矩阵的秩。我的').includes('朋友'))
+})
+
+test('manual associations, legacy backups, merge and capacity preserve personal choices', () => {
+  const words = remember([], 'jhm', '集合名', true)
+  const learned = rememberPair([], '明天上午', '开会')
+  const pairs = rememberPair(learned, '明天上午', 'A 组答辩', today(), true)
+  assert.equal(predictNext('明天上午', pairs)[0], 'A 组答辩')
+  assert.ok(!predictNext('今天上午', pairs).includes('A 组答辩'))
+  const data = JSON.parse(memoryBackup(words, pairs))
+  assert.deepEqual(mergeMemory(data, [], []), { words, pairs })
+  assert.deepEqual(mergeMemory(data, words, pairs), { words, pairs })
+  assert.deepEqual(mergeMemory(words, [], pairs), { words, pairs })
+  assert.deepEqual(mergeMemory({ pairs }, words, []), { words, pairs })
+  assert.throws(() => mergeMemory({ pairs: [{ key: 'abc', text: 'text' }] }, words, pairs))
+  assert.equal(validPairs([{ key: '九个字的前文太长了', text: '忽略' }]).length, 0)
+  const full = Array.from({length: pairLimit}, (_, index) => ({ key: '前文', text: String.fromCharCode(0x4e00 + index), uses: 1, at: today() }))
+  full[0].manual = true
+  const next = rememberPair(full, '今天晚上', '学校')
+  assert.equal(next.length, pairLimit)
+  assert.ok(next.includes(full[0]))
+  assert.ok(!next.includes(full[1]))
+})
+
+test('formula shortcuts provide real Unicode and LaTeX with matching fill slots', () => {
+  for (const item of formulas) {
+    assert.ok(item.unicode && item.latex && !item.latex.includes('$'), item.name)
+    assert.equal(item.unicode.split('□').length, item.latex.split('□').length, item.name)
+    for (const code of item.codes) assert.equal(searchFormulas(code)[0], item)
+  }
+  for (const code of ['qiugen', 'dingjifen', 'fenshi', 'juzhen', 'taile', 'gaosijifen']) {
+    const item = candidates(code, '', [], true)[1]
+    assert.equal(item.kind, 'template', code)
+    assert.equal(item.latex, searchFormulas(code)[0].latex)
+  }
+  assert.ok(searchFormulas('qiugen')[0].latex.includes('\\frac'))
+  assert.equal(top('juzhen'), '矩阵')
+  assert.equal(top('jifen'), '积分')
 })
 
 test('learned pairs drive next-word prediction', () => {
@@ -75,6 +138,15 @@ test('repeatedly learned words enter sentences, a single pick does not', () => {
   assert.equal(top('nihaoshijie', '', words), '你好视界')
   const once = remember([], 'shijie', '视界')
   assert.equal(top('nihaoshijie', '', once), '你好世界')
+})
+
+test('a large dictionary retains initials, multi-word substitutions and phrase completions', () => {
+  const filler = Array.from({ length: 4998 }, (_, index) => ({ code: 'ceshi', text: '测试' + index, uses: 1 }))
+  const learned = repeat(3, words => remember(words, 'shijie', '视界'), filler)
+  const words = remember(learned, 'wozaikaihui', '我在开会', true)
+  assert.equal(top('nihaoshijie', '', words), '你好视界')
+  assert.equal(top('wzkaihui', '', words), '我在开会')
+  assert.equal(predictNext('我在开', [], words)[0], '会')
 })
 
 test('old personal words decay', () => {

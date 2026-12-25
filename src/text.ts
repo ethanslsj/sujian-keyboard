@@ -41,7 +41,7 @@ export const bases = {
 }
 export type Script = keyof typeof scripts
 export function scriptOf(key: string, mode: Script) {
-  const i = bases[mode].indexOf(key.replace('−', '-').toLowerCase())
+  const i = bases[mode].indexOf(key.replace('−', '-'))
   return key.length === 1 ? scripts[mode][i] : undefined
 }
 

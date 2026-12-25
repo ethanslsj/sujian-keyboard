@@ -260,7 +260,7 @@ await test('W02', 'Words/privacy', 'hostile imported text renders inert and inva
 
 await test('W03', 'Words/privacy', 'oversized dictionary import rejects without freezing', async ({ page }) => {
   await dictionary(page)
-  await page.locator('input[type=file]').setInputFiles({ name: 'too-large.json', mimeType: 'application/json', buffer: Buffer.from(' '.repeat(2_000_001)) })
+  await page.locator('input[type=file]').setInputFiles({ name: 'too-large.json', mimeType: 'application/json', buffer: Buffer.from(' '.repeat(6_000_001)) })
   await page.getByText('无法导入，请使用素键或轻键导出的 JSON 词库文件').waitFor(); assert.equal(await page.locator('.word-row').count(), 0)
 })
 

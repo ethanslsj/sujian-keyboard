@@ -1,4 +1,4 @@
-// SJD1 stores repeated (reading, character) pairs once. Candidate order is
+// SJD2 stores repeated (reading, character) pairs once. Candidate order is
 // explicit, including ties and mixed-spelling overflow. See src/packed.ts.
 export function packLexicon({ dictionary, hints, count }) {
   const lengths = Buffer.alloc(count)
@@ -32,8 +32,21 @@ export function packLexicon({ dictionary, hints, count }) {
   table.forEach((pair, id) => { pair.id = id })
   const readings = Buffer.from(table.map(pair => pair.reading).join(' '))
   const characters = Buffer.from(table.map(pair => pair.character).join(''))
-  const words = Buffer.alloc(tokens.length * 2)
-  tokens.forEach((pair, index) => words.writeUInt16LE(pair.id, index * 2))
+  const words = Buffer.allocUnsafe(tokens.length * 2)
+  let start = 0, previousLength = 0, written = 0
+  for (const [index, length] of lengths.entries()) {
+    if (!length || length > 31) throw new Error(`Unsupported word length at ${index}`)
+    let shared = 0
+    const limit = Math.min(7, length, previousLength)
+    while (shared < limit && tokens[start + shared] === tokens[start - previousLength + shared]) shared++
+    lengths[index] = (shared << 5) | length
+    for (let offset = shared; offset < length; offset++) {
+      words.writeUInt16LE(tokens[start + offset].id, written)
+      written += 2
+    }
+    start += length
+    previousLength = length
+  }
 
   // Reconstruct each key from its first candidate. The low three bits are
   // 0 for initials, 7 for overflow, or the length of a 1..6 letter prefix.
@@ -59,8 +72,8 @@ export function packLexicon({ dictionary, hints, count }) {
     }
   }
   const header = Buffer.alloc(28)
-  header.write('SJD1')
+  header.write('SJD2')
   const fields = [count, groups.length, references, tokens.length, readings.length, characters.length]
   fields.forEach((value, index) => header.writeUInt32LE(value, 4 + 4 * index))
-  return Buffer.concat([header, readings, characters, lengths, frequencies, words, sizes, Buffer.from(deltas)])
+  return Buffer.concat([header, readings, characters, lengths, frequencies, words.subarray(0, written), sizes, Buffer.from(deltas)])
 }

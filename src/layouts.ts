@@ -46,7 +46,7 @@ export const alternateNotes: Record<string, string> = {
 }
 
 export const quickSymbols = ['+', '−', '×', '÷', '=', 'π', '√', 'x²', '∫', '∑', '∞']
-export const mathShortcuts = ['+', '−', '×', '÷', '=', '(', ')']
+export const mathShortcuts = ['+', '−', '×', '÷', '=', '(', ')', 'xⁿ', 'xₙ']
 
 export const zhPunctuation: Record<string, string> = {
   ',': '，', '.': '。', '?': '？', '!': '！', ':': '：', ';': '；', '(': '（', ')': '）',
@@ -56,14 +56,14 @@ export const zhPunctuation: Record<string, string> = {
 export const mathLayouts = {
   常用: [
     ['7', '8', '9', 'a', 'x', 'x²', '√', 'delete'],
-    ['4', '5', '6', 'b', 'y', 'xⁿ', 'xₙ', 'π'],
+    ['4', '5', '6', 'b', 'y', 'i', 'j', 'π'],
     ['1', '2', '3', 'c', 'z', 'n', 'a⁄b', '∞'],
     ['abc', '0', '.', '±', 'space', 'left', 'right', 'enter'],
   ],
   函数: [
     ['sin', 'cos', 'tan', 'cot', 'ln', 'log', 'lg', 'delete'],
     ['lim', '∫', '∬', '∮', '∑', '∏', '∞', '∂'],
-    ['f', 'x', 'y', 'd', 'e', 'xⁿ', 'xₙ', '′'],
+    ['f', 'x', 'y', 'd', 'e', 't', 'n', '′'],
     ['abc', '∇', '→', '±', 'space', 'left', 'right', 'enter'],
   ],
   符号: [
@@ -86,19 +86,11 @@ export const mathLayouts = {
   ],
   模板: [
     ['a⁄b', '√', '∫ₐᵇ', '∑', '∏', 'lim', 'delete'],
-    ['矩阵', '向量', 'xⁿ', 'xₙ', 'x²', '∂', 'π'],
+    ['矩阵', '向量', 'i', 'j', 'x²', '∂', 'π'],
     ['x', 'y', 'n', 'a', 'b', '0', '∞'],
     ['abc', '1', '2', '3', 'space', 'nextSlot', 'enter'],
   ],
 }
 
-export type MathTab = keyof typeof mathLayouts | '公式'
-export const mathTabs: MathTab[] = ['常用', '函数', '符号', '希腊', '单位', '模板', '公式']
-export const formulas = [
-  ['欧拉公式', 'eⁱᶿ = cos θ + i sin θ'], ['勾股定理', 'a² + b² = c²'],
-  ['圆的面积', 'S = πr²'], ['圆的周长', 'C = 2πr'],
-  ['完全平方', '(a + b)² = a² + 2ab + b²'], ['求根公式', 'x = (−b ± √(b² − 4ac))⁄(2a)'],
-  ['质能方程', 'E = mc²'], ['牛顿第二定律', 'F = ma'],
-  ['动能定理', 'W = ΔEₖ'], ['欧姆定律', 'U = IR'],
-  ['三角恒等式', 'sin²θ + cos²θ = 1'], ['对数换底', 'logₐb = ln b ⁄ ln a'],
-]
+export type MathTab = keyof typeof mathLayouts | '变量' | '公式'
+export const mathTabs: MathTab[] = ['常用', '变量', '函数', '符号', '希腊', '单位', '模板', '公式']

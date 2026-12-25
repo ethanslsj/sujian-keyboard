@@ -39,8 +39,8 @@ def tap(x, y):
 keys = {' ': (542, 2105), 'delete': (995, 1945), 'enter': (995, 2105), 'lang': (860, 2105),
         'shift': (90, 1945), 'math': (95, 1462), 'template': (767, 1462), 'frac': (78, 1723),
         'ma': (543, 1992), 'mb': (690, 1992), 'next': (843, 2130), '.': (730, 2105)}
-for index, symbol in enumerate('+−×÷=()'):
-    keys[symbol] = (86 + index * 151, 1590)
+for index, symbol in enumerate(['+', '−', '×', '÷', '=', '(', ')', 'sup', 'sub']):
+    keys[symbol] = (72 + index * 117, 1590)
 for row, x, y in [('qwertyuiop', 60, 1627), ('asdfghjkl', 116, 1783), ('zxcvbnm', 220, 1945)]:
     for index, char in enumerate(row):
         keys[char] = (x + 106 * index, y)
@@ -115,6 +115,29 @@ def require_emulator():
         raise SystemExit('Enable and select Sujian before testing.')
 
 
+def check_scripts_and_emoji():
+    start()
+    press('math')
+    tap(193, 1462)
+    tap(326, 1992)
+    press('sub')
+    tap(806, 1723)
+    press('+')
+    tap(170, 2130)
+    tap(463, 2130)
+    press('=')
+    tap(116, 1858)
+    check('subscript and return to variable input', text('query'), 'xᵢ₊₁=a')
+    start()
+    press(*'nihao')
+    tap(789, 1466)
+    check('emoji instead of pinyin', text('query'), '👋')
+    start()
+    press(*'nihao ')
+    tap(789, 1466)
+    check('emoji after committed phrase', text('query'), '你好👋')
+
+
 def run():
     require_emulator()
     start()
@@ -182,14 +205,24 @@ def run():
     check('temporary privacy mode disables auto-correction', text('query'), 'teh ')
     start()
     press('math')
-    for x, symbol in zip((80, 218, 354, 490, 626, 762, 898), '+−×÷=()'):
+    for x, symbol in zip((74, 193, 312, 431, 550, 669, 788, 907), '+−×÷=()+'):
         tap(x, 1462)
         press(symbol)
-    check('common operators work in all seven math categories', text('query'), '+−×÷=()')
+    check('common operators work in all eight math categories', text('query'), '+−×÷=()+')
     press('template', 'frac', 'ma', 'next', 'mb')
-    check('fraction with cursor slots', text('query'), '+−×÷=()(a)/(b)')
+    check('fraction with cursor slots', text('query'), '+−×÷=()+(a)/(b)')
     start()
-    # Choose a fresh typo when exercising an in-place upgrade that learned 'teh'.
+    press('math', 'template', 'frac')
+    tap(193, 1462)
+    tap(88, 1992)
+    tap(433, 1858)
+    press('+')
+    tap(61, 1723)
+    tap(866, 2130)
+    tap(858, 1992)
+    tap(116, 1858)
+    check('variable keyboard fills both slots with mixed case', text('query'), '(F+q)/(ma)')
+    start()
     typo = os.environ.get('SUJIAN_TEST_TYPO', 'teh')
     if typo not in ('teh', 'thw', 'hte'):
         raise SystemExit('Use teh, thw or hte for the English learning test.')
@@ -202,6 +235,7 @@ def run():
     start()
     press('lang', *(typo + ' '))
     check('learned spelling persists between fields', text('query'), typo + ' ')
+    check_scripts_and_emoji()
     print(f'{count} checks passed')
 
 

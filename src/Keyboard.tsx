@@ -1,11 +1,11 @@
-import { ArrowBigUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CornerDownLeft, Delete, Keyboard as KeyboardIcon, Smile, Space, Undo2, X } from 'lucide-react'
+import { ArrowBigUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CornerDownLeft, Delete, Keyboard as KeyboardIcon, Search, Smile, Space, Undo2, X } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 import { feedback, Key } from './Key'
-import { alternates, digits, emojiSets, formulas, letterHints, mathLayouts, mathShortcuts, mathTabs, quickSymbols, row1, row2, row3 } from './layouts'
+import { alternates, digits, emojiSets, letterHints, mathLayouts, mathShortcuts, mathTabs, quickSymbols, row1, row2, row3 } from './layouts'
 import type { Preferences } from './preferences'
 import { scriptOf } from './text'
-import { toLatex } from './assistant'
+import { searchFormulas } from './math'
 import type { KeyboardController } from './useKeyboard'
 import type { Candidate } from './ime'
 
@@ -22,6 +22,46 @@ function MathSwitch({ input, settings }: BoardProps) {
   )
 }
 
+function FormulaPalette({ input, settings }: BoardProps) {
+  const [query, setQuery] = useState<string | null>(null)
+  const results = searchFormulas(query ?? '')
+  function pick(item: typeof results[number]) {
+    feedback(settings)
+    input.insertMath(settings.latex ? item.latex : item.unicode)
+    setQuery(null)
+  }
+  if (query === null) return <div className="formula-palette">
+    <button className="formula-search" onClick={() => setQuery('')}><Search size={15} />搜索公式或模板 · 拼音 / 简拼</button>
+    <div className="formulas">
+      {results.map(item => <button key={item.name} onClick={() => pick(item)}>
+        <span>{item.name}</span><span>{item.unicode}</span>
+      </button>)}
+    </div>
+  </div>
+
+  return <div className="formula-finder" role="search" aria-label="查找公式">
+    <div className="formula-matches">
+      {input.session ? <output>{query || '输入拼音'}</output> :
+        <input autoFocus type="search" inputMode="none" aria-label="搜索公式" autoCapitalize="off" placeholder="名称或拼音" maxLength={32}
+          value={query} onChange={event => setQuery(event.target.value)} onMouseDown={event => event.stopPropagation()}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Escape') { event.preventDefault(); setQuery(null) }
+            if (event.key === 'Enter' && results[0]) pick(results[0])
+          }} />}
+      <div className="formula-results" key={query}>
+        {results.map(item => <button key={item.name} title={item.unicode} onClick={() => pick(item)}>{item.name}</button>)}
+        {!results.length && <span>没有匹配的公式</span>}
+      </div>
+      <button aria-label="退出公式搜索" onClick={() => setQuery(null)}><X size={18} /></button>
+    </div>
+    {[row1, row2, row3].map((row, index) => <div className="formula-keys" key={index}>
+      {row.map(letter => <button key={letter} onClick={() => { feedback(settings); setQuery((query + letter).slice(0, 32)) }}>{letter}</button>)}
+      {index === 2 && <button aria-label="删除搜索字母" onClick={() => setQuery(query.slice(0, -1))}><Delete size={18} /></button>}
+    </div>)}
+  </div>
+}
+
 function CandidateButton({ input, settings, item }: BoardProps & { item: Candidate }) {
   const tag = item.kind === 'correction' ? '纠错' : item.kind === 'fuzzy' ? '近音' : item.kind === 'respell' ? '改拼音' : ''
   return <button title={item.kind === 'correction' ? '纠错候选，退格可恢复' : item.kind === 'respell' ? '把输入的拼音改成这个拼写，再继续选词' : undefined}
@@ -33,7 +73,12 @@ function CandidateButton({ input, settings, item }: BoardProps & { item: Candida
 
 function CandidateBar({ input, settings }: BoardProps) {
   const scroller = useRef<HTMLDivElement>(null)
-  const { choices, doc, expanded } = input
+  const { choices, doc, expanded, emojiSuggestions } = input
+  function chooseEmoji(icon: string) {
+    feedback(settings)
+    if (doc.py) input.choose({ text: icon, used: doc.py.length, code: doc.py, kind: 'literal' })
+    else input.insert(icon)
+  }
   useLayoutEffect(() => { if (scroller.current) scroller.current.scrollLeft = 0 }, [doc.py, doc.start, expanded])
   useEffect(() => {
     const el = scroller.current
@@ -63,8 +108,11 @@ function CandidateBar({ input, settings }: BoardProps) {
           ))}
         </div>
       )}
+      {!!emojiSuggestions.length && <div className="emoji-suggestions" role="group" aria-label="表情推荐">
+        {emojiSuggestions.map(icon => <button key={icon} onClick={() => chooseEmoji(icon)}>{icon}</button>)}
+      </div>}
       {doc.py ? <button className="bar-action" aria-expanded={expanded} aria-label={expanded ? '收起候选词' : '展开候选词'} onClick={() => input.setExpanded(!expanded)}>{expanded ? <ChevronUp /> : <ChevronDown />}</button>
-        : <button className="bar-action" aria-label={input.predictions.length ? '关闭联想词' : '关闭英文建议'} onClick={() => input.setHideSuggestions(true)}><X /></button>}
+        : <button className="bar-action" aria-label={input.predictions.length ? '关闭联想词' : input.english.options.length ? '关闭英文建议' : '关闭表情推荐'} onClick={() => input.setHideSuggestions(true)}><X /></button>}
     </div>
   )
 }
@@ -90,17 +138,21 @@ export default function Keyboard({ input, settings }: BoardProps) {
   const cn = language === 'zh'
   const letters = layout === 'letters'
   const math = layout === 'math'
+  const variables = math && mathTab === '变量'
   const numeric = layout === 'numbers'
-  const showWords = doc.py || input.english.options.length > 0 || input.predictions.length > 0
+  const showWords = doc.py || input.english.options.length > 0 || input.predictions.length > 0 || input.emojiSuggestions.length > 0
   const actionLabel = doc.py ? '输入原文' : input.session?.action || '换行'
   const enterFace = doc.py || actionLabel === '换行' ? arrow : <span className="enter-label">{actionLabel}</span>
 
   function letter(id: string, hint?: string) {
-    const char = cn || shift !== 'off' ? id.toUpperCase() : id
+    const upper = (cn && !variables) || shift !== 'off'
+    const letter = upper ? id.toUpperCase() : id
+    const glyph = variables && input.scriptGlyphs && script && scriptOf(letter, script)
+    const char = glyph || letter
     const options = hint ? [hint] : alternates[id]
     return (
-      <Key key={id} id={id} {...common} hint={hint} subHint={hint ? undefined : letterHints[id]} options={options} popup={char}
-        className={clsx('letter', { homing: id === 'f' || id === 'j' })}>{char}</Key>
+      <Key key={id} id={id} {...common} label={variables ? char : id} hint={hint} subHint={hint || variables ? undefined : letterHints[id]} options={options} popup={char}
+        className={clsx('letter', { homing: id === 'f' || id === 'j', scripted: glyph })}>{char}</Key>
     )
   }
 
@@ -125,9 +177,8 @@ export default function Keyboard({ input, settings }: BoardProps) {
       case 'nextSlot': return action(id, '下一个公式空位', '下一格')
     }
     const key = greekCaps && mathTab === '希腊' && row < 3 ? id.toUpperCase() : id
-    const output = script && scriptOf(key, script) || key
-    const selected = id === 'xⁿ' ? script === 'sup' : id === 'xₙ' ? script === 'sub' : undefined
-    return <Key id={key} {...common} selected={selected} options={alternates[id]} className={clsx('math-key', { small: output.length > 2, scripted: key !== output })} popup={output}>{output}</Key>
+    const output = input.scriptGlyphs && script && scriptOf(key, script) || key
+    return <Key id={key} {...common} options={alternates[id]} className={clsx('math-key', { small: output.length > 2, scripted: key !== output })} popup={output}>{output}</Key>
   }
 
   if (input.session?.numeric) {
@@ -197,8 +248,12 @@ export default function Keyboard({ input, settings }: BoardProps) {
       </div>
       {math && <div className="math-shortcuts" role="group" aria-label="常用数理符号">
         {mathShortcuts.map(id => {
-          const output = script && scriptOf(id, script) || id
-          return <Key key={id} id={id} {...common} options={alternates[id]} kind="plain" className={clsx({ scripted: output !== id })}>{output}</Key>
+          const output = input.scriptGlyphs && script && scriptOf(id, script) || id
+          const mode = id === 'xⁿ' ? 'sup' : id === 'xₙ' ? 'sub' : undefined
+          const title = mode === 'sub' ? '下标' : '上标'
+          return <Key key={id} id={id} {...common} options={alternates[id]} kind="plain" selected={mode && mode === script} className={clsx({ scripted: output !== id })}>
+            {mode ? <span title={title}>{id}<small aria-hidden>{title}</small></span> : output}
+          </Key>
         })}
       </div>}
       <div className={clsx('keybed', { 'math-bed': math })}>
@@ -208,20 +263,14 @@ export default function Keyboard({ input, settings }: BoardProps) {
             {!input.choices.length && <button className="literal" onClick={() => input.press('enter')}>{doc.py}</button>}
           </div>
         ) : math && mathTab === '公式' ? (
-          <div className="formulas">
-            {formulas.map(([name, expression]) => (
-              <button key={name} onClick={() => { feedback(settings); input.insertMath(settings.latex ? toLatex(expression) : expression) }}>
-                <span>{name}</span><span>{expression}</span>
-              </button>
-            ))}
-          </div>
-        ) : math && mathTab !== '公式' ? (
+          <FormulaPalette {...common} />
+        ) : math && mathTab !== '公式' && mathTab !== '变量' ? (
           mathLayouts[mathTab].map((row, i) => (
             <div key={i} className="key-row">{row.map((id) => <Fragment key={id}>{mathKey(id, i)}</Fragment>)}</div>
           ))
         ) : (
           <>
-            {letters ? (
+            {letters || variables ? (
               <>
                 <div className="key-row">{row1.map((id, i) => letter(id, digits[i]))}</div>
                 <div className="key-row home-row">{row2.map((id) => letter(id))}</div>
@@ -241,7 +290,16 @@ export default function Keyboard({ input, settings }: BoardProps) {
                 </div>
               </>
             )}
-            <div className="key-row bottom-row">
+            {variables ? <div className="key-row variable-controls">
+              {mathKey('0', 3)}
+              {mathKey('1', 3)}
+              {symbol(',')}
+              <Key {...common} id="space" label="空格" unit={2}>{script ? <span className="end-script">结束{script === 'sub' ? '下标' : '上标'}</span> : <Space />}</Key>
+              {mathKey('left', 3)}
+              {mathKey('right', 3)}
+              {doc.text.includes('□') ? action('nextSlot', '下一个公式空位', '下一格', 1.65) : mathKey('a⁄b', 3)}
+              {mathKey('enter', 3)}
+            </div> : <div className="key-row bottom-row">
               {action(letters ? 'numbers' : 'abc', letters ? '数字键盘' : '返回字母键盘', letters ? '123' : 'ABC', 1.25)}
               {action(layout === 'symbols' ? 'numbers' : 'symbols', layout === 'symbols' ? '数字' : '符号键盘', layout === 'symbols' ? '123' : '符号', 1)}
               {symbol(cn && !numeric ? '，' : ',')}
@@ -249,7 +307,7 @@ export default function Keyboard({ input, settings }: BoardProps) {
               {symbol(cn && !numeric ? '。' : '.')}
               {input.session?.secret ? symbol('@', 1.15) : action('lang', '中英文切换', <span className="language"><b className={cn ? 'on' : ''}>中</b><i>/</i><b className={cn ? '' : 'on'}>英</b></span>, 1.15)}
               {action('enter', actionLabel, enterFace, 1.45, undefined, 'return')}
-            </div>
+            </div>}
           </>
         )}
       </div>

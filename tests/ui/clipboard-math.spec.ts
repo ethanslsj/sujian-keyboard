@@ -39,9 +39,9 @@ test('operators stay in place across all math tabs including the formula list', 
   await button(page, '数理键盘').click()
   const strip = page.getByRole('group', { name: '常用数理符号' })
   const position = await strip.boundingBox()
-  for (const tab of ['常用', '函数', '符号', '希腊', '单位', '模板', '公式']) {
+  for (const tab of ['常用', '变量', '函数', '符号', '希腊', '单位', '模板', '公式']) {
     await button(page, tab).click()
-    await expect(strip.locator('.legend')).toHaveText([...'+−×÷=()'])
+    await expect(strip.locator('.legend')).toHaveText([...'+−×÷=()', 'xⁿ上标', 'xₙ下标'])
     expect(await strip.boundingBox()).toEqual(position)
   }
   for (const symbol of '(+−×÷)=') await strip.getByRole('button', { name: symbol, exact: true }).click()
@@ -49,6 +49,69 @@ test('operators stay in place across all math tabs including the formula list', 
   await open(page)
   await button(page, '返回键盘').click()
   await expect(button(page, '公式')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('variable keyboard types Latin letters, capitals and indices inside a fraction', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await field(page).pressSequentially('fenshi')
+  await button(page, '模板 分式').click()
+  await expect(button(page, '变量')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.math-board .letter')).toHaveCount(26)
+  expect(await page.locator('.math-tabs').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  for (const name of ['大写切换', 'F', '=', 'm', 'a', '下一个公式空位', 'v', 'xₙ', 'ᵢ', '空格', '+', 'q']) {
+    await button(page, name).click()
+  }
+  await expect(field(page)).toHaveText('(F=ma)/(vᵢ+q)')
+  await button(page, '大写切换').dblclick()
+  for (const name of ['R', 'T', '大写切换', 'p']) await button(page, name).click()
+  await expect(field(page)).toHaveText('(F=ma)/(vᵢ+qRTp)')
+  await expect(page.locator('.candidates')).toHaveCount(0)
+  await button(page, '返回字母键盘').click()
+  await field(page).pressSequentially('nihao')
+  await expect(page.locator('.candidates button').first()).toHaveText('你好')
+})
+
+test('formula search fills LaTeX slots without leaving math or entering the query in the document', async ({ page }) => {
+  await button(page, '数理键盘').click()
+  await button(page, '切换数学输出格式').click()
+  await button(page, '公式').click()
+  await page.locator('.formula-search').click()
+  const search = page.getByRole('search', { name: '查找公式' })
+  for (const letter of 'frac') await search.getByRole('button', { name: letter, exact: true }).click()
+  await expect(field(page)).toHaveText('')
+  await search.getByRole('button', { name: '分式' }).click()
+  await expect(field(page)).toHaveText('$\\frac{□}{□}$')
+  for (const name of ['大写切换', 'Q', '+', 'r', '下一个公式空位', 'u', 'xⁿ', 'k']) await button(page, name).click()
+  await expect(field(page)).toHaveText('$\\frac{Q + r}{u^{k}}$')
+  await button(page, '返回字母键盘').click()
+  await button(page, '清空').click()
+  await field(page).pressSequentially('qiugen')
+  await button(page, '公式 求根公式').click()
+  await expect(field(page)).toHaveText('$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$')
+})
+
+test('indices stay active across math tabs, preserve case and exit cleanly', async ({ page }) => {
+  await button(page, '数理键盘').click()
+  for (const name of ['x', 'xₙ', 'i', '+', '1', 'xₙ', '+', '希腊', 'β', 'xₙ', '变量', 'ᵢ', '大写切换', 'B', '1', '空格', '+', 'p']) {
+    await button(page, name).click()
+  }
+  await expect(field(page)).toHaveText('xᵢ₊₁+β_{iB1}+p')
+  await expect(button(page, 'xₙ')).toHaveAttribute('aria-pressed', 'false')
+  await field(page).pressSequentially('_j2 +r')
+  await expect(field(page)).toHaveText('xᵢ₊₁+β_{iB1}+pⱼ₂+r')
+  for (const name of ['公式', 'xₙ', 'ᵢ', '空格']) await button(page, name).click()
+  await expect(field(page)).toHaveText('xᵢ₊₁+β_{iB1}+pⱼ₂+rᵢ')
+})
+
+test('LaTeX index exit stays in the fraction, backspace cancels an empty index', async ({ page }) => {
+  await button(page, '数理键盘').click()
+  await button(page, '切换数学输出格式').click()
+  for (const name of ['模板', 'a⁄b', 'x', 'xₙ', 'i', '+', '1', '空格', '+', 'n', '下一个公式空位', 'y', 'xₙ', '退格']) {
+    await button(page, name).click()
+  }
+  await expect(field(page)).toHaveText('$\\frac{x_{i+1} + n}{y}$')
+  for (const name of ['xₙ', '变量', '大写切换', 'B', '1', 'xⁿ', '1', '空格', '+', 'k']) await button(page, name).click()
+  await expect(field(page)).toHaveText('$\\frac{x_{i+1} + n}{y_{B1}^{1} + k}$')
 })
 
 test('long press on a parenthesis offers paired square and curly brackets', async ({ page }) => {

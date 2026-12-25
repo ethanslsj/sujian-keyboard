@@ -81,10 +81,18 @@
 .sujian .language { font-size: 12px; }
 .sujian .math-tabs { overflow-x: auto; scrollbar-width: none; }
 .sujian .math-tabs button:not(.bar-action) { font-size: 12px; padding: 0 6px; min-width: 35px; }
+.sujian .math-board .math-tabs { gap: 1px; padding: 0; }
+.sujian .math-board .math-tabs button:not(.bar-action) { min-width: 30px; padding: 0 2px; }
+.sujian .math-board .letter.scripted { color: var(--accent-ink); }
+.sujian .variable-controls .modifier { font-size: clamp(12px, 3.4cqw, 14px); }
 .sujian .math-board { --symbol-row: clamp(29px, calc(var(--height) * .79), 44px); }
 .math-shortcuts { display: flex; height: var(--symbol-row); margin: -3px -3px 3px; padding: 0 4px; background: var(--shell-top); border-top: 1px solid var(--border); }
 .sujian .math-shortcuts .key { color: var(--key-ink); font-size: clamp(18px, calc(var(--symbol-row) * .6), 24px); }
 .sujian .math-shortcuts .key.scripted { color: var(--accent-ink); }
+.sujian .math-shortcuts .key.selected .cap { color: var(--accent-ink); background: var(--peach); border-radius: 7px; }
+.math-shortcuts small { display: none; font: 11px var(--font-sans, sans-serif); margin-left: 3px; }
+.end-script { font-size: clamp(11px, 3cqw, 14px); color: var(--accent-ink); }
+@container (min-width: 530px) { .math-shortcuts small { display: inline; } }
 .sujian .math-shortcuts .key { --key-gap: 2px; --depth: 0px; }
 .sujian .math-shortcuts .key .cap { inset: 1px 2px; box-shadow: none; }
 .math-shortcuts .key + .key .cap { border-left: 1px solid color-mix(in srgb, var(--key-ink) 10%, transparent); border-radius: 0; }
@@ -136,6 +144,11 @@
 .sujian .candidates button, .sujian .all-choices button { font-size: 18px; padding: 0 11px; gap: 5px; }
 .sujian .candidates button { flex: none; height: 100%; touch-action: pan-x; }
 .sujian .candidate-bar .bar-action { height: 100%; width: 36px; }
+.emoji-suggestions { flex: none; display: flex; height: 100%; align-items: center; }
+.emoji-suggestions button { border-radius: 9px; font-size: 21px; height: 100%; width: clamp(34px, 10cqw, 44px); }
+.candidates:empty + .emoji-suggestions { flex: 1; }
+.candidates:empty { flex: 0; }
+.candidates:not(:empty) + .emoji-suggestions::before { content: ''; height: 36%; width: 1px; background: var(--border); }
 .sujian .all-choices button { min-height: 44px; height: auto; max-width: 100%; line-height: 1.4; padding-block: 8px; touch-action: pan-y; }
 .sujian .candidates .literal, .sujian .all-choices .literal { font-size: 15px; }
 .candidate-tag { flex: none; color: var(--icon); font-size: 10px; font-weight: 400; }
@@ -150,10 +163,24 @@
   .choice-tools button { padding: 0 5px; }
   .ime .keyboard-tools button:not(.format-switch, .reselect, .preedit-arrow) { width: 31px; }
 }
-.sujian .formulas { grid-template-columns: 1fr; gap: 0; }
+.formula-palette { height: 100%; display: flex; flex-direction: column; }
+.formula-search { flex: none; display: flex; align-items: center; gap: 7px; margin: 3px 8px; padding: 0 12px; background: var(--paper); color: var(--icon); border-radius: 9px; font-size: 13px; height: 33px; }
+.formula-finder { display: grid; grid-template-rows: repeat(4, minmax(0, 1fr)); gap: 3px; height: 100%; }
+.formula-matches, .formula-keys { display: flex; align-items: stretch; min-width: 0; gap: 4px; padding-inline: 4px; }
+.formula-matches > :first-child { width: 28%; background: var(--paper); border-radius: 8px; padding: 0 7px; font-size: 13px; overflow: hidden; }
+.formula-matches output { display: flex; align-items: center; white-space: nowrap; justify-content: safe end; }
+.formula-results { display: flex; flex: 1; align-items: center; overflow-x: auto; white-space: nowrap; scrollbar-width: thin; font-size: 14px; }
+.formula-results button { padding-inline: 10px; height: 100%; touch-action: pan-x; }
+.formula-results button:first-child { color: var(--accent-ink); font-weight: 600; }
+.formula-matches > button { padding-inline: 7px; }
+.formula-keys button { flex: 1; display: grid; place-items: center; border-radius: 6px; background: var(--paper); text-transform: uppercase; }
+.formula-keys button:active, .formula-search:active, .formula-results button:active { background: var(--modifier); }
+.formula-keys:nth-child(3) { margin-inline: 5%; }
+.formula-keys:last-child { margin-inline: 10%; }
+.sujian .formulas { grid-template-columns: minmax(0, 1fr); gap: 0; align-content: start; }
 .sujian .formulas button { flex-direction: row; align-items: center; font-size: 11px; min-height: 42px; gap: 12px; }
-.sujian .formulas button span:last-child { font-size: 17px; }
-.sujian .formulas button span:first-child { width: 5em; }
+.sujian .formulas button span:last-child { font-size: 17px; overflow-wrap: anywhere; }
+.sujian .formulas button span:first-child { width: 6em; flex-shrink: 0; }
 .phone-home { height: 24px; flex-shrink: 0; display: flex; justify-content: center; align-items: center; background: #e3e5ea; }
 .phone-home span { width: 112px; height: 4px; border-radius: 4px; background: #25262b; opacity: .8; }
 .dark .phone-home { background: #1a1b1f; }

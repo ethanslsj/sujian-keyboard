@@ -9,16 +9,18 @@ export interface PersonalWord {
   at?: number
 }
 
-/** After the context `key` (1–2 trailing Han characters), the user entered `text`. */
 export interface PersonalPair {
   key: string
   text: string
   uses: number
   at: number
+  manual?: boolean
 }
 
 export const today = () => Math.floor(Date.now() / 86_400_000)
-const pairLimit = 4000
+export const pairLimit = 8000
+export const contextLimit = 8
+export const wordLimit = 5000
 
 export const defaults = {
   dark: false,
@@ -26,6 +28,7 @@ export const defaults = {
   sound: false,
   preview: true,
   correct: true,
+  emojiSuggestions: true,
   fuzzy: false,
   learning: true,
   keepDraft: false,
@@ -86,12 +89,12 @@ export const codeFor = (value: string) => value.toLowerCase().replace(/ü/g, 'v'
 
 export function validWords(data: unknown): PersonalWord[] {
   if (data && typeof data === 'object' && !Array.isArray(data)) {
-    const legacy = data as { lexicon?: unknown[]; shortcuts?: unknown[] }
-    data = [...(Array.isArray(legacy.lexicon) ? legacy.lexicon : []), ...(Array.isArray(legacy.shortcuts) ? legacy.shortcuts : [])]
+    const backup = data as { words?: unknown[]; lexicon?: unknown[]; shortcuts?: unknown[] }
+    data = [backup.words, backup.lexicon, backup.shortcuts].filter(Array.isArray).flat()
   }
   if (!Array.isArray(data)) return []
   const words = new Map<string, PersonalWord>()
-  for (const item of data.slice(0, 10000)) {
+  for (const item of data.slice(0, wordLimit * 2)) {
     const inputCode = item?.code ?? item?.key ?? item?.trigger
     const inputText = item?.text ?? item?.expansion
     if (typeof inputCode !== 'string' || typeof inputText !== 'string') continue
@@ -101,9 +104,12 @@ export function validWords(data: unknown): PersonalWord[] {
     const uses = Math.max(1, Math.min(1000, Math.floor(+(item.uses ?? item.count)) || 1))
     const id = `${code}:${text}`
     const at = Number.isFinite(item.at) ? Math.floor(item.at) : undefined
-    if (!words.has(id)) words.set(id, { code, text, uses, manual: !!item.manual || !!item.trigger, ...(at === undefined ? {} : { at }) })
+    const previous = words.get(id)
+    const manual = !!(item.manual || item.trigger || previous?.manual)
+    const latest = at === undefined ? previous?.at : Math.max(previous?.at ?? at, at)
+    words.set(id, { code, text, uses: Math.max(uses, previous?.uses ?? 0), manual, at: latest })
   }
-  return [...words.values()].sort((a, b) => Number(b.manual) - Number(a.manual)).slice(0, 5000)
+  return [...words.values()].sort((a, b) => Number(b.manual) - Number(a.manual)).slice(0, wordLimit)
 }
 
 export function remember(words: PersonalWord[], code: string, text: string, manual = false, day = today()) {
@@ -111,6 +117,7 @@ export function remember(words: PersonalWord[], code: string, text: string, manu
   if (!entry) return words
   const index = words.findIndex((w) => w.code === entry.code && w.text === entry.text)
   const previous = words[index]
+  if (!previous && words.length >= wordLimit && words.every(word => word.manual)) return words
   entry.uses = Math.min(1000, (previous?.uses || 0) + 1)
   entry.manual = !!(manual || previous?.manual)
   entry.at = day
@@ -118,43 +125,80 @@ export function remember(words: PersonalWord[], code: string, text: string, manu
   if (index >= 0) result.splice(index, 1)
   const firstLearned = entry.manual ? 0 : result.findIndex(w => !w.manual)
   result.splice(firstLearned === -1 ? result.length : firstLearned, 0, entry)
-  if (result.length > 5000) result.pop()
+  if (result.length > wordLimit) result.pop()
   return result
 }
 
 const han = /^\p{Script=Han}+$/u
 
+function trimPairs(pairs: PersonalPair[]) {
+  if (pairs.length <= pairLimit) return pairs
+  let excess = pairs.length - pairLimit
+  const kept = pairs.filter(pair => {
+    if (pair.manual || !excess) return true
+    excess--
+    return false
+  })
+  return kept.slice(0, pairLimit)
+}
+
 export function validPairs(data: unknown): PersonalPair[] {
   if (!Array.isArray(data)) return []
   const pairs = new Map<string, PersonalPair>()
-  for (const item of data.slice(-pairLimit * 2)) {
+  for (const item of data.slice(0, pairLimit * 2)) {
     const key = item?.key, text = item?.text
     if (typeof key !== 'string' || typeof text !== 'string') continue
-    if (!han.test(key) || key.length > 2 || !han.test(text) || text.length > 6) continue
+    if (!han.test(key) || [...key].length > contextLimit) continue
+    if (item.manual === true ? !text.trim() || text.length > 32 || /[\r\n]/.test(text) : !han.test(text) || text.length > 8) continue
     const uses = Math.max(1, Math.min(1000, Math.floor(+item.uses) || 1))
     const at = Number.isFinite(item.at) ? Math.floor(item.at) : today()
-    pairs.delete(key + ' ' + text)
-    pairs.set(key + ' ' + text, { key, text, uses, at })
+    const id = key + ' ' + text
+    const previous = pairs.get(id)
+    const manual = item.manual === true || !!previous?.manual
+    pairs.set(id, { key, text, uses: Math.max(uses, previous?.uses ?? 0), at: Math.max(at, previous?.at ?? at), ...(manual && { manual }) })
   }
-  return [...pairs.values()].slice(-pairLimit)
+  return trimPairs([...pairs.values()])
+}
+
+export function memoryBackup(words: PersonalWord[], pairs: PersonalPair[]) {
+  return JSON.stringify({ version: 2, words, pairs })
+}
+
+export function mergeMemory(data: unknown, words: PersonalWord[], pairs: PersonalPair[]) {
+  const incomingWords = validWords(data)
+  const incomingPairs = data && typeof data === 'object' && 'pairs' in data ? validPairs(data.pairs) : []
+  if (!incomingWords.length && !incomingPairs.length) throw new Error('Empty dictionary')
+  return {
+    words: incomingWords.length ? validWords([...words, ...incomingWords]) : words,
+    pairs: incomingPairs.length ? validPairs([...pairs, ...incomingPairs]) : pairs,
+  }
 }
 
 /** Record what followed the trailing context. The newest entries stay at the end. */
-export function rememberPair(pairs: PersonalPair[], before: string, text: string, day = today()) {
-  if (!han.test(text) || text.length > 6) return pairs
-  const chars = [...before.slice(-2)]
-  if (!chars.length || !han.test(chars[chars.length - 1])) return pairs
-  const keys = [chars[chars.length - 1]]
-  if (chars.length === 2 && han.test(chars[0])) keys.push(chars.join(''))
-  let result = pairs.slice()
-  for (const key of keys) {
-    const index = result.findIndex(pair => pair.key === key && pair.text === text)
-    const uses = Math.min(1000, (index >= 0 ? result[index].uses : 0) + 1)
-    if (index >= 0) result.splice(index, 1)
-    result.push({ key, text, uses, at: day })
+export function rememberPair(pairs: PersonalPair[], before: string, text: string, day = today(), manual = false) {
+  if (manual) {
+    if (!validPairs([{ key: before, text, manual }]).length) return pairs
+  } else if (!han.test(text) || text.length > 8) return pairs
+  const tail = before.slice(-contextLimit * 2).match(/\p{Script=Han}+$/u)?.[0]
+  if (!tail) return pairs
+  const chars = [...tail].slice(-contextLimit)
+  const lengths = manual ? [chars.length] : [1, 2, 4, contextLimit]
+  const updates = new Map<string, PersonalPair>()
+  for (const length of lengths) {
+    const key = chars.slice(-length).join('')
+    updates.set(key, { key, text, uses: 1, at: day, ...(manual && { manual }) })
+    if (length >= chars.length) break
   }
-  if (result.length > pairLimit) result = result.slice(-pairLimit)
-  return result
+  const result = pairs.filter(pair => {
+    const next = pair.text === text && updates.get(pair.key)
+    if (!next) return true
+    next.uses = Math.min(1000, pair.uses + 1)
+    if (pair.manual) next.manual = true
+    return false
+  })
+  if (result.length >= pairLimit && result.every(pair => pair.manual)) return pairs
+  result.push(...updates.values())
+  return trimPairs(result)
 }
 
 /** Weight of a learned item: more uses count more, and old habits fade (half-life 60 days). */

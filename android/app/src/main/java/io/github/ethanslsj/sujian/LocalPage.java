@@ -55,7 +55,8 @@ final class LocalPage {
         Host(WebView view, Listener listener) { this.view = view; this.listener = listener; }
 
         @JavascriptInterface public void post(String message) {
-            if (message == null || message.length() > 2_000_000) return;
+            if (message == null || message.length() > 7_000_000) return;
+            if (message.length() > 2_000_000 && !message.startsWith("{\"type\":\"export\",")) return;
             view.post(() -> {
                 if (message.equals("tap")) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 else listener.handle(message);

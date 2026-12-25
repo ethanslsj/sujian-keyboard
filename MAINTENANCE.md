@@ -44,7 +44,7 @@ npm run build
 
 系统键盘和 Android 笔记通过 `ClipboardHistory` 共享历史，只有当前可见且允许记录的界面才监听系统变化。关闭、清空和退出敏感输入时保存时间边界，防止下一次打开时重新导入旧内容。到期条目在可用会话内按最早到期时间清理，否则在下一次普通会话清理。系统键盘粘贴时用条目 ID 查回文本，经 `InputConnection` 替换选区。网页版只在内存中处理笔记里的复制、剪切和粘贴事件。
 
-调整数理布局时检查七个分类、窄屏、横屏、长按括号和模板空位。`tests/ui/clipboard-math.spec.ts` 随 `npm run test:ui` 执行。Android 测试步骤见 [VALIDATION.md](VALIDATION.md)，验证时使用专用模拟器和合成文本。
+调整数理布局时检查八个分类、窄屏、横屏、长按括号、变量大小写、连续上下标和模板空位。公式和拼音别名共用 `src/math.ts` 中的公式表，表情短语见 `src/emoji.ts`。个人词库备份和兼容导入见 `src/preferences.ts`。`tests/ui/clipboard-math.spec.ts` 随 `npm run test:ui` 执行。Android 测试步骤见 [VALIDATION.md](VALIDATION.md)，验证时使用专用模拟器和合成文本。
 
 ## Android 签名与更新
 

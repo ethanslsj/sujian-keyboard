@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { ArrowLeft, BookOpen, Check, ChevronRight, CircleHelp, Copy, Download, LockKeyhole, Mic, Plus, ShieldCheck, Trash2, Upload, X } from 'lucide-react'
 import { calculate, simplify, toLatex, typeset } from './assistant'
 import { feedback } from './Key'
-import { codeFor, remember, validWords, type Preferences, type usePreferences } from './preferences'
+import { codeFor, memoryBackup, mergeMemory, pairLimit, remember, rememberPair, wordLimit, type Preferences, type usePreferences } from './preferences'
 import { copyText } from './text'
 import type { KeyboardController } from './useKeyboard'
 import './panels.css'
@@ -60,33 +60,56 @@ function BreathInput() {
 
 function WordBook({ prefs }: { prefs: Prefs }) {
   const extension = useExtension()
-  const { words, setWords, setPairs } = prefs
-  const [py, setPy] = useState('')
+  const { words, pairs, setWords, setPairs } = prefs
+  const latest = useRef(prefs)
+  latest.current = prefs
+  const [associations, setAssociations] = useState(false)
+  const [trigger, setTrigger] = useState('')
   const [text, setText] = useState('')
   const [status, setStatus] = useState('')
   const [clear, setClear] = useState(false)
   const [filter, setFilter] = useState('')
   const [limit, setLimit] = useState(60)
   const term = filter.trim().toLowerCase()
-  const found = term ? words.filter(word => word.text.toLowerCase().includes(term) || word.code.includes(term)) : words
+  const entries = useMemo(() => associations ? [...pairs].reverse().sort((a, b) => Number(!!b.manual) - Number(!!a.manual)) : words, [associations, pairs, words])
+  const found = term ? entries.filter(entry => entry.text.toLowerCase().includes(term) || ('key' in entry ? entry.key : entry.code).includes(term)) : entries
   const file = useRef<HTMLInputElement>(null)
-  const wordInput = useRef<HTMLInputElement>(null)
+  const firstInput = useRef<HTMLInputElement>(null)
+
+  function resetForm() {
+    setClear(false)
+    setFilter('')
+    setLimit(60)
+    setTrigger('')
+    setText('')
+    setStatus('')
+  }
 
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const code = codeFor(py.trim())
-    if (!/^[a-z]{1,64}$/.test(code) || !text.trim()) { setStatus('请填写词条和对应的拼音字母'); return }
-    setWords(remember(words, code, text.trim(), true))
-    setFilter('')
-    setText('')
-    setPy('')
-    setStatus('已添加到词库')
-    wordInput.current?.focus()
+    const value = text.trim()
+    if (associations) {
+      const key = trigger.trim()
+      if (!/^\p{Script=Han}{1,8}$/u.test(key) || !value) { setStatus('请填写 1 至 8 个汉字的前文和联想内容'); return }
+      const updated = rememberPair(pairs, key, value, undefined, true)
+      if (updated === pairs) { setStatus('自定义联想已满，请先删除一条'); return }
+      setPairs(updated)
+    } else {
+      const code = codeFor(trigger.trim())
+      if (!/^[a-z]{1,64}$/.test(code) || !value) { setStatus('请填写词条和对应的拼音字母'); return }
+      const updated = remember(words, code, value, true)
+      if (updated === words) { setStatus('自定义词条已满，请先删除一条'); return }
+      setWords(updated)
+    }
+    resetForm()
+    setStatus(associations ? '已添加联想' : '已添加到词库')
+    firstInput.current?.focus()
   }
 
   function download() {
-    if (android) { send('export', undefined, { data: JSON.stringify(words, null, 2) }); return }
-    const blob = new Blob([JSON.stringify(words, null, 2)], { type: 'application/json' })
+    const data = memoryBackup(words, pairs)
+    if (android) { send('export', undefined, { data }); return }
+    const blob = new Blob([data], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.download = 'sujian-words.json'
@@ -100,12 +123,16 @@ function WordBook({ prefs }: { prefs: Prefs }) {
     if (!data) return
     e.target.value = ''
     try {
-      if (data.size > 2_000_000) throw new Error()
-      const incoming = validWords(JSON.parse(await data.text()))
-      if (!incoming.length) throw new Error()
-      const merged = validWords([...incoming, ...words])
-      setWords(merged)
-      setStatus(`合并完成，现有 ${merged.length} 个词条`)
+      if (data.size > 6_000_000) throw new Error()
+      const backup = JSON.parse(await data.text())
+      const current = latest.current
+      const merged = mergeMemory(backup, current.words, current.pairs)
+      setWords(merged.words)
+      setPairs(merged.pairs)
+      resetForm()
+      if (merged.pairs.length && !merged.words.length) setAssociations(true)
+      const count = merged.pairs.length ? '，' + merged.pairs.length + ' 条联想' : ''
+      setStatus('合并完成，现有 ' + merged.words.length + ' 个词条' + count)
     } catch { setStatus('无法导入，请使用素键或轻键导出的 JSON 词库文件') }
   }
 
@@ -122,17 +149,25 @@ function WordBook({ prefs }: { prefs: Prefs }) {
         </div>
         {extension.message && <p role="status">{extension.message}</p>}
       </div>
-      <h3>个人词库与快捷短语</h3>
-      <p className="panel-note">自定义词条优先显示。可导入两版键盘的词库和素键的快捷短语，最多保留 5000 条。</p>
+      <div role="group" aria-label="个人词库分类" className="tool-tabs flex mt-4">
+        <button aria-pressed={!associations} onClick={() => { resetForm(); setAssociations(false) }}>词条与短语 · {words.length}</button>
+        <button aria-pressed={associations} onClick={() => { resetForm(); setAssociations(true) }}>上下文联想 · {pairs.length}</button>
+      </div>
+      <p className="panel-note">{associations ? '输入前文后优先推荐对应内容，例如“周五下午 → 团建”。最多保留 ' + pairLimit + ' 条。' : '自定义词条优先显示，最多保留 ' + wordLimit + ' 条。'}导入和导出包含词条、短语与联想。</p>
       <form className="add-word" onSubmit={add}>
-        <input ref={wordInput} aria-label="词条" required placeholder="词条或短语" maxLength={60} value={text} onChange={(e) => setText(e.target.value)} />
-        <input aria-label="拼音" required placeholder="拼音或简写" maxLength={64} autoCapitalize="off" autoCorrect="off" value={py} onChange={(e) => setPy(e.target.value)} />
-        <button type="submit" aria-label="添加词条" className="primary"><Plus size={21} /></button>
+        {associations ? <>
+          <input ref={firstInput} aria-label="联想前文" required placeholder="前文，如周五下午" maxLength={16} value={trigger} onChange={event => setTrigger(event.target.value)} />
+          <input aria-label="联想内容" required placeholder="如团建" maxLength={32} value={text} onChange={event => setText(event.target.value)} />
+        </> : <>
+          <input ref={firstInput} aria-label="词条" required placeholder="词条或短语" maxLength={60} value={text} onChange={event => setText(event.target.value)} />
+          <input aria-label="拼音" required placeholder="拼音或简写" maxLength={64} autoCapitalize="off" autoCorrect="off" value={trigger} onChange={event => setTrigger(event.target.value)} />
+        </>}
+        <button type="submit" aria-label={associations ? '添加联想' : '添加词条'} className="primary"><Plus size={21} /></button>
       </form>
       <div className="word-controls flex items-center gap-3">
         <input type="file" accept="application/json,.json" hidden ref={file} onChange={upload} />
         <button onClick={() => file.current?.click()}><Upload />导入</button>
-        <button onClick={download} disabled={!words.length}><Download />导出</button>
+        <button onClick={download} disabled={!words.length && !pairs.length}><Download />导出</button>
         <button className="ms-auto" disabled={!words.length && !prefs.pairs.length} onClick={() => setClear(!clear)}>清空词库</button>
       </div>
       {clear && <div className="confirmation flex items-center gap-3">确认删除全部词条和联想习惯？
@@ -140,20 +175,26 @@ function WordBook({ prefs }: { prefs: Prefs }) {
         <button className="danger" onClick={() => { setWords([]); setPairs([]); setClear(false); setStatus('词库和联想习惯已清空') }}>删除</button>
       </div>}
       {status && <p role="status" className="panel-note">{status}</p>}
-      {(words.length > 12 || filter) && <label className="word-search">
-        <input type="search" aria-label="搜索个人词库" value={filter} onChange={event => { setFilter(event.target.value); setLimit(60) }} placeholder="按词条或拼音搜索"/>
-        <small>{found.length} / {words.length}</small>
+      {(entries.length > 12 || filter) && <label className="word-search">
+        <input type="search" aria-label="搜索个人词库" value={filter} onChange={event => { setFilter(event.target.value); setLimit(60) }} placeholder={associations ? '按前文或联想内容搜索' : '按词条或拼音搜索'}/>
+        <small>{found.length} / {entries.length}</small>
       </label>}
       <div className="wordlist">
-        {!words.length && <p className="panel-note py-7 text-center">还没有词条</p>}
-        {words.length > 0 && !found.length && <p className="panel-note py-7 text-center">没有匹配的词条</p>}
-        {found.slice(0,limit).map(({ code, text, manual }) => (
-          <div key={`${code}-${text}`} className="word-row flex items-center justify-between gap-4">
-            <span className="min-w-0 flex-1 break-all">{text} <small>{code}</small></span>
-            {manual && <small>自定义</small>}
-            <button aria-label={`删除${text}`} className="tool clear" onClick={() => setWords(old => old.filter(word => word.code !== code || word.text !== text))}><Trash2 /></button>
+        {!found.length && <p className="panel-note py-7 text-center">{entries.length ? '没有匹配的' : '还没有'}{associations ? '联想' : '词条'}</p>}
+        {found.slice(0, limit).map(entry => {
+          const pair = 'key' in entry
+          const name = pair ? entry.key + ' → ' + entry.text : entry.text
+          const id = pair ? entry.key : entry.code
+          const remove = () => {
+            if (pair) setPairs(old => old.filter(item => item !== entry))
+            else setWords(old => old.filter(item => item !== entry))
+          }
+          return <div key={id + ':' + entry.text} className="word-row flex items-center justify-between gap-4">
+            <span className="min-w-0 flex-1 break-all">{name}{!pair && <small>{entry.code}</small>}</span>
+            <small>{entry.manual ? '自定义' : entry.uses + ' 次'}</small>
+            <button aria-label={'删除' + name} className="tool clear" onClick={remove}><Trash2 /></button>
           </div>
-        ))}
+        })}
         {found.length > limit && <button className="secondary w-full" onClick={() => setLimit(limit + 60)}>显示更多</button>}
       </div>
     </>
@@ -213,14 +254,17 @@ const tips = [
   ['混合拼音', '每个音节都可以只打前几个字母。例如 xxkj、xxkjian 和 xianxkjian 都能找到“线性空间”。'],
   ...(android ? [['气息输入', '在设置中开启后，允许麦克风权限，打开字母键盘，将手机上方听筒靠近嘴边。出现听写面板后再说话，移开后检查文字并确认。也可单独手动听写。']] : []),
   ['拼音选词', '输入全拼或首字母简拼，空格选首词。长按逗号分隔音节，回车保留原文。实体键盘也可以按数字选词。'],
+  ['表情推荐', '输入 nihao 时点 👋 可直接输入表情。先选“你好”再点 👋 则保留文字，英文也可在输入后追加表情。'],
   ['移动光标', '在空格键上左右滑动，也可以在文字中直接点按或拖选。'],
   ['数字与长按', '长按、上滑或下滑第一排字母输入角标数字。长按其他字母或常用符号，滑动选择更多字符。'],
   ['快速删除', '在退格键上向左滑动删除整词，按住连续删除。自动纠错后立即退格可恢复原文。'],
   ['大小写与语言', '双击或按住上箭头锁定大写。轻按“中/英”切换语言，实体键盘可轻按 Shift 或按 Ctrl+空格。'],
-  ['数理输入', '所有数理分类顶部都有 + − × ÷ = ( )。长按括号可选方括号、花括号等。选中文本后按左括号可包裹选区。xⁿ 和 xₙ 切换上下标，再按一次或按空格退出。'],
+  ['数理输入', '所有数理分类顶部都有 + − × ÷ = ( )。长按括号可选方括号、花括号等。选中文本后按左括号可包裹选区。'],
+  ['上下标', '点顶部 xₙ 后连续输入 i + 1，得到 xᵢ₊₁ 的下标。xⁿ 输入上标。再点一次或按空格结束。符号模式遇到缺少对应字符的字母，会保留为 _{iB} 等形式。'],
+  ['字母变量', '数理键盘点“变量”直接输入 26 个字母，点 ⇧ 大写一次，双击锁定。第一行字母上下滑输入数字，横滑空格移动光标。'],
   ['拼音找符号', '中文模式下，试试输入 pai、genhao、qiuhe 或 alpha，直接在候选栏里选取对应符号。'],
   ['输入助手', '选择文字后轻点星光图标，在本地排版、精简、转换 LaTeX 或计算数值。'],
-  ['公式模板', '在数理键盘的“模板”中插入分式、积分和矩阵。点击“下一格”或按 Tab 跳到下一个空位。工具栏可切换符号与 LaTeX。输入反斜杠加命令也能补全。'],
+  ['公式模板', '输入 fenshi、juzhen 或 qiugen，点候选栏的模板或公式。也可以在数理键盘的“公式”页按拼音搜索。点“下一格”或按 Tab 填空，工具栏可切换符号与 LaTeX。反斜杠加命令也能补全。'],
   ['剪贴板历史', `点键盘上方的剪贴板图标开启。轻点粘贴，图钉可固定常用内容。最多 ${clipLimit} 条，可固定 5 条。` + (android ? '未固定内容保留 24 小时。密码框、无痕输入和系统标记为敏感的内容不会记录。' : '只记住在本页复制、剪切或粘贴的文字，刷新即清空。')],
   ['无痕输入', '笔记中轻点“本地输入”进入独立的临时输入区，停用词库学习和草稿保存。退出后恢复笔记并清空临时内容。'],
   android ? ['系统键盘', '在首页启用并选择素键。地球图标切换输入法，盾牌可在当前输入框暂停学习并停用个人词库，齿轮打开设置。密码框只直接输入，不学习词条。'] : ['放到主屏幕', '通过 HTTPS 打开后，在支持安装的手机浏览器中选择“添加到主屏幕”。网页剪贴板仅保存在当前页面，刷新后清空。'],
@@ -265,6 +309,7 @@ export default function Panels({ panel, setPanel, preferences, input, notify, on
             {toggle('preview', '按键放大')}
             <h3>输入偏好</h3>
             {toggle('correct', '智能纠错', '提示邻键候选，自动修正常见英文拼写')}
+            {toggle('emojiSuggestions', '表情推荐', '根据拼音首选词和刚输入的中英文，在本机匹配表情')}
             {toggle('fuzzy', '模糊拼音', '补充平翘舌、n / l、in / ing 和 en / eng 的近音词')}
             {toggle('doubleSpace', '双击空格输入句号')}
             {toggle('latex', '默认输出 LaTeX', '关闭时使用可直接复制的数学符号')}

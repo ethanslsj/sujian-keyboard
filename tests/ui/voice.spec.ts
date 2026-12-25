@@ -29,6 +29,27 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('button',{name:'语音听写'})).toBeVisible()
 })
 
+test('emoji suggestions respect the editor and send a single committed edit', async ({ page }) => {
+  const group = page.getByRole('group', { name: '表情推荐' })
+  const type = async () => {
+    for (const key of 'nihao') await page.locator('[data-key="' + key + '"]').click()
+  }
+  await type()
+  await group.getByText('👋').click()
+  expect(await edits(page)).toEqual([expect.objectContaining({ type: 'edit', text: '👋', left: 0, right: 0 })])
+  await switchEditor(page, { ...session, id: 21, privateField: true, voiceEligible: false }, false)
+  await type()
+  await expect(group).toHaveCount(0)
+  const restricted = { ...session, id: 22, noSuggestions: true }
+  await switchEditor(page, restricted, true)
+  await type()
+  await expect(group).toHaveCount(0)
+  await switchEditor(page, { ...session, id: 23 }, true)
+  await page.getByRole('button', { name: '本次不学习' }).click()
+  await type()
+  await expect(group).toHaveCount(0)
+})
+
 test('temporary mode suspends clipboard capture and English replacement until resumed', async ({ page }) => {
   const key = (value: string) => page.locator(`[data-key="${value}"]`).click()
   const clipConfig = () => page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'clipConfig').at(-1))

@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { predictNext, segmentChoice, setPersonalPairs, type Candidate } from './ime'
 import { decodeTouch, type TouchEvidence } from './spatial'
-import { commandChoices, exitFormula, mathValue, nextSlot, templateFrame, trimEmptyFormula } from './math'
+import { beginScript, commandChoices, endScript, exitFormula, mathValue, nextSlot, templateFrame, trimEmptyFormula, writeScript, type ScriptRun } from './math'
 import { useExtension } from './extension'
 import { zhPunctuation, type Language, type Layout, type MathTab, type Shift } from './layouts'
 import { readLocal, remember, rememberPair, writeLocal, type PersonalPair, type PersonalWord, type usePreferences } from './preferences'
 import { isEnglish, suggestEnglish } from './spelling'
-import { deleteAt, frame, offsetBy, scriptOf, splice, typeSymbol, type Frame, type Script } from './text'
+import { suggestEmoji } from './emoji'
+import { deleteAt, frame, offsetBy, splice, typeSymbol, type Frame } from './text'
 import { changeBetween, send, type Session } from './android'
 
 const noPairs: PersonalPair[] = []
@@ -60,7 +61,9 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
   const [shift, setShift] = useState<Shift>('off')
   const [mathTab, setMathTab] = useState<MathTab>('常用')
   const [greekCaps, setGreekCaps] = useState(false)
-  const [script, setScript] = useState<Script | null>(null)
+  const [scriptRun, setScript] = useState<ScriptRun | null>(null)
+  const script = scriptRun?.mode ?? null
+  const scriptGlyphs = !!scriptRun && !scriptRun.grouped
   const [hideSuggestions, setHideSuggestions] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [filter, setFilter] = useState<'全部' | '整段' | '首字'>('全部')
@@ -167,7 +170,16 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
     setExpanded(open)
     setFilter('全部')
   }
-  const predictions = !incognito && !session?.privateField && !doc.py && !hideSuggestions && language === 'zh' && layout === 'letters' ? predictNext(before, activePairs) : []
+  const predictions = useMemo(() => !privatePairs && !session?.noSuggestions && !doc.py && !hideSuggestions && language === 'zh' && layout === 'letters'
+    ? predictNext(before, activePairs, words) : [], [privatePairs, session?.noSuggestions, doc.py, hideSuggestions, language, layout, before, activePairs, words])
+  const emojiSuggestions = useMemo(() => {
+    if (!settings.emojiSuggestions || privatePairs || session?.noSuggestions || session?.latin || session?.secret ||
+        layout !== 'letters' || hideSuggestions || doc.start !== doc.end || expanded) return []
+    const first = choices[0]
+    if (doc.py && (!first || first.used !== doc.py.length || !/^\p{Script=Han}+$/u.test(first.text))) return []
+    const context = doc.py ? before.slice(-48) + first.text : before
+    return suggestEmoji(context).filter(icon => !predictions.includes(icon))
+  }, [settings.emojiSuggestions, privatePairs, session, layout, hideSuggestions, doc, expanded, choices, before, predictions])
   const personalEnglish = useMemo(() => words.filter(w => /^[A-Za-z]+$/.test(w.text)).map(w => w.text), [words])
   const english = useMemo(() => {
     if (!englishWord || !settings.correct) return { options: [], fix: '' }
@@ -198,7 +210,7 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
       firstEdit.current = false
     }
     lastChoice.current = null
-    if (!next.text) setScript(null)
+    setScript(null)
     setHideSuggestions(false)
     setExpanded(false)
     skipFix.current = ''
@@ -213,7 +225,6 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
     if (!previous) return
     target.current.push(live.current)
     apply(previous, 'restore')
-    setScript(null)
     if (previous.py) { setLanguage('zh'); setLayout('letters') }
   }
 
@@ -321,11 +332,28 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
     setLayout('letters')
   }
 
-  function insertMath(value: string, latex = settings.latex) { apply(templateFrame(live.current, value, latex)) }
+  function insertMath(value: string, latex = settings.latex) {
+    const current = endScript(live.current, scriptRun)
+    const base = current.py ? splice(current, '', current.start - current.py.length, current.end) : current
+    apply(templateFrame(base, value, latex))
+    setLayout('math')
+    if (value.includes('□') && (current.py || mathTab === '公式')) setMathTab('变量')
+  }
+
+  function finishScript() {
+    const next = endScript(live.current, scriptRun)
+    if (next !== live.current) apply(next, 'merge')
+    setScript(null)
+  }
 
   function leaveMath() {
+    finishScript()
     const next = exitFormula(live.current)
     if (next !== live.current) apply(next, 'merge')
+  }
+
+  function advanceSlot(backwards = false) {
+    apply(nextSlot(endScript(live.current, scriptRun), backwards), 'merge')
   }
 
   function replace(text: string) {
@@ -345,8 +373,8 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
       return
     }
     if (item.kind === 'template') {
-      apply(templateFrame(splice(d, '', from, d.end), item.text, true))
-      setLayout('math')
+      if (item.latex) insertMath(settings.latex ? item.latex : item.text)
+      else insertMath(item.text, true)
       return
     }
     const rest = d.py.slice(item.used)
@@ -451,6 +479,15 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
       else if (!forward && at > 0) editPreedit(at - 1, at, '')
       return
     }
+    if (scriptRun && !forward) {
+      if (d.start === scriptRun.start) { finishScript(); return }
+      const content = d.text.slice(scriptRun.start, d.start)
+      const command = settings.latex && content.match(/\\[a-zA-Z]+$/)?.[0]
+      const count = word ? content.length : command ? command.length : 1
+      apply(splice(d, '', d.start - count))
+      setScript(scriptRun)
+      return
+    }
     if (session && !forward && d.start === 0 && d.end === 0) send('delete', session.id, { word })
     else {
       const next = deleteAt(d, word, forward)
@@ -468,12 +505,12 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
     if (key === 'greekShift') { setGreekCaps(!greekCaps); return }
     if (key === 'hide') { if (session) send('hide', session.id); else setHidden(!hidden); return }
     if (key === 'xⁿ' || key === 'xₙ') {
-      if (settings.latex) { insertMath(key === 'xⁿ' ? '^{□}' : '_{□}'); return }
       const mode = key === 'xⁿ' ? 'sup' : 'sub'
-      const { start, end, text } = live.current
-      const selected = [...text.slice(start, end)].map((c) => scriptOf(c, mode))
-      if (selected.length && selected.every(Boolean)) { insert(selected.join('')); return }
-      setScript(script === mode ? null : mode)
+      if (script === mode) { finishScript(); return }
+      const next = beginScript(endScript(live.current, scriptRun), mode, settings.latex)
+      if (next.doc !== live.current) apply(next.doc)
+      setScript(next.run)
+      if (next.run && mathTab === '公式') setMathTab('变量')
       return
     }
     const d = live.current
@@ -498,8 +535,8 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
     if (pendingRestore.current) {
       return defer(() => latest.current.press(key, hardware, evidence, shortcut), /^[a-zA-Z]$/.test(key))
     }
-    const d = live.current
-    if (key === 'enter' && !d.py && layout === 'math') leaveMath()
+    if (key === 'enter' && !live.current.py && layout === 'math') leaveMath()
+    let d = live.current
     if (session && key === 'enter' && !d.py) {
       if (session.action === '换行' && !session.secret) insert('\n')
       else send('action', session.id)
@@ -526,24 +563,34 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
     const at = cursorIn(d)
     // The touch decoder only scores alternatives for the final letter.
     setTouch(at === d.py.length && evidence ? evidence : null)
-    if (key === 'nextSlot') { apply(nextSlot(d), 'merge'); return }
+    if (key === 'nextSlot') { advanceSlot(); return }
     if (key === 'caps') { setShift('lock'); return }
+    if (layout === 'math' && !d.py && (key === '_' || key === '^')) key = key === '_' ? 'xₙ' : 'xⁿ'
     if (modKeys.has(key)) { modifier(key); return }
     if (key === 'delete' || key === 'deleteWord' || key === 'forwardDelete') { erase(key === 'deleteWord', key === 'forwardDelete'); return }
     if (key === 'escape') {
       if (expanded) setExpanded(false)
       else if (d.py) cancelPreedit()
-      else if (english.options.length || predictions.length) setHideSuggestions(true)
-      else if (script) setScript(null)
+      else if (english.options.length || predictions.length || emojiSuggestions.length) setHideSuggestions(true)
+      else if (script) finishScript()
       else if (layout !== 'letters') modifier('abc')
       else setHidden(!hidden)
       return
     }
-    if (script) {
-      const glyph = scriptOf(key, script)
-      if (glyph) { insert(glyph); return }
-      setScript(null)
+    if (!hardware && shift !== 'off' && (layout === 'letters' || (layout === 'math' && mathTab === '变量')) && /^[a-z]$/.test(key)) {
+      key = key.toUpperCase()
+      if (shift === 'once') setShift('off')
+    }
+    if (scriptRun && key !== 'enter') {
+      if (/^[a-zA-Zα-ωΑ-Ω0-9+−=(),.\-]$/.test(key)) {
+        const next = writeScript(d, scriptRun, key, settings.latex)
+        apply(next.doc)
+        setScript(next.run)
+        return
+      }
+      finishScript()
       if (key === 'space') return
+      d = live.current
     }
     const liveBefore = beforeOf(d)
     const currentVisible = d === doc ? visibleChoices : choicesFor(d)
@@ -585,10 +632,6 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
     }
     const chinese = !incognito && language === 'zh' && layout === 'letters'
     if (hardware && chinese && zhPunctuation[key] && !/[0-9]$/.test(liveBefore)) key = zhPunctuation[key]
-    if (layout === 'letters' && shift !== 'off' && !hardware && /^[a-z]$/.test(key)) {
-      key = key.toUpperCase()
-      if (shift === 'once') setShift('off')
-    }
     if (chinese && (/^[a-z]$/.test(key) || (key === "'" && d.py))) {
       if (key === "'" && (!at || d.py[at - 1] === "'" || d.py[at] === "'")) return
       editPreedit(at, at, key)
@@ -639,7 +682,7 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
       e.preventDefault()
       return
     }
-    if (key === 'Tab' && live.current.text.includes('□')) { e.preventDefault(); apply(nextSlot(live.current, e.shiftKey), 'merge'); return }
+    if (key === 'Tab' && live.current.text.includes('□')) { e.preventDefault(); advanceSlot(e.shiftKey); return }
     if (e.altKey || key === 'Tab') return
     if (live.current.py && !e.shiftKey && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) {
       e.preventDefault()
@@ -664,7 +707,7 @@ export function useKeyboard({ settings, words, setWords, pairs = [], setPairs }:
   }
 
   return {
-    doc, layout, language, shift, hidden, english, choices: visibleChoices, greekCaps, script, physical,
+    doc, layout, language, shift, hidden, english, choices: visibleChoices, emojiSuggestions, greekCaps, script, scriptGlyphs, physical,
     pyCursor: cursorIn(doc), setPyCursor, settings,
     expanded, setExpanded: expand, canFilter, filter, setFilter, setHideSuggestions, mathTab, setMathTab, press, choose, chooseEnglish,
     apply, select, move, insert, insertMath, leaveMath, replace, resetExternal, history, keyDown, keyUp, predictions, choosePrediction, incognito, toggleIncognito,

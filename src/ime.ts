@@ -2,13 +2,14 @@ import science from './data/science.txt?raw'
 import { mixedKeys, matchesSyllables } from './mixed'
 import dictionary from './data/pinyin.txt?raw'
 import hints from './data/hints.txt?raw'
-import { abbreviations, mathAliases, mixedTerms, pairs, supplement } from './data/vocabulary'
+import { abbreviations, mathAliases, mixedTerms, supplement } from './data/vocabulary'
 import { isEnglish, pinyinRepairs, variations } from './spelling'
-import { codeFor, strengthOf, today, type PersonalPair, type PersonalWord } from './preferences'
+import { codeFor, contextLimit, strengthOf, today, type PersonalPair, type PersonalWord } from './preferences'
 import syllableList from './data/syllables.txt?raw'
 import { PINYIN_DICT, ZH_NEXT_WORDS } from './legacy/pinyinDict'
 import { mathPairs } from './data/math-pairs'
-import { offlineModelNext } from './data/offline-model'
+import { commonPairs } from './data/offline-model'
+import { formulaByCode } from './math'
 import { SortedRows } from './lexicon'
 import type { readPacked } from './packed'
 
@@ -19,6 +20,7 @@ export interface Candidate {
   /** `respell` replaces the typed pinyin with a repaired spelling instead of committing text. */
   kind?: 'literal' | 'correction' | 'prediction' | 'template' | 'fuzzy' | 'respell'
   label?: string
+  latex?: string
 }
 
 interface Word {
@@ -46,8 +48,6 @@ const mixedCache: Index = new Map()
 const shorthandCache: Index = new Map()
 const wordCache = new Map<number, Word>()
 const nextCharacters = new Map<string, Map<string, number>>()
-const commonPairs = new Map<string, Set<string>>(pairs.map(([key, words]) => [key, new Set(words.split(' '))]))
-for (const [key, words] of mathPairs) if (!commonPairs.has(key)) commonPairs.set(key, new Set(words.split(' ')))
 // Prefixes let a multi-character learned/common continuation support its first
 // character too (超市 → 买东西 should support the in-progress 买).
 const commonPairPrefixes = new Set<string>()
@@ -112,122 +112,182 @@ function extraHint(tag: string) {
   return extraHints.row(index).split(' ').slice(1).map(n => extraDecode(parseInt(n, 36)))
 }
 
-// Learned "context → next word" habits, installed by the keyboard and used by both
-// the suggestion bar and candidate ranking.
-let pairScores = new Map<string, number>()
-export function setPersonalPairs(pairs: readonly PersonalPair[]) {
-  const day = today()
-  const scores = new Map<string, number>()
-  for (const pair of pairs) {
-    const id = pair.key + ' ' + pair.text
-    scores.set(id, Math.max(scores.get(id) ?? 0, strengthOf(pair.uses, pair.at, day)))
+const pairIndexes = new WeakMap<readonly PersonalPair[], Map<string, PersonalPair[]>>()
+function pairsByContext(pairs: readonly PersonalPair[]) {
+  let groups = pairIndexes.get(pairs)
+  if (!groups) {
+    groups = new Map<string, PersonalPair[]>()
+    for (const pair of pairs) {
+      const list = groups.get(pair.key)
+      if (list) list.push(pair)
+      else groups.set(pair.key, [pair])
+    }
+    pairIndexes.set(pairs, groups)
   }
-  pairScores = scores
+  return groups
+}
+
+let personalContexts = new Map<string, PersonalPair[]>()
+const pairScores = new Map<string, Map<string, number> | null>()
+export function setPersonalPairs(pairs: readonly PersonalPair[]) {
+  personalContexts = pairsByContext(pairs)
+  pairScores.clear()
   revision++
 }
 
 function pairBonus(before: string, text: string) {
-  if (!pairScores.size || !before) return 0
-  const score = pairScores.get(before.slice(-2) + ' ' + text) ?? pairScores.get(before.slice(-1) + ' ' + text)
-  return score ? 1 + score * 2 : 0
+  if (!personalContexts.size || !before) return 0
+  const tail = before.slice(-contextLimit * 2)
+  let scores = pairScores.get(tail)
+  if (scores === undefined) {
+    scores = null
+    for (let length = tail.length; length > 0; length--) {
+      const matches = personalContexts.get(tail.slice(-length))
+      if (!matches) continue
+      scores ??= new Map()
+      const day = today()
+      for (const pair of matches) {
+        if (scores.has(pair.text)) continue
+        const strength = strengthOf(pair.uses, pair.at, day)
+        scores.set(pair.text, pair.manual ? 12 : 1 + 2 * strength + Math.max(0, length - 2) * 0.7)
+      }
+    }
+    boundedSet(pairScores, tail, scores, 256)
+  }
+  return scores?.get(text) ?? 0
 }
 
-// Words grouped by their first one or two characters, built on first use. A phrase
-// that extends the committed text is a far better suggestion than the second
-// character of an unrelated word that merely starts with the last character.
-type Continuation = { text: string; weight: number }
-let byStart: Map<string, Continuation[]> | undefined
+const personalIndexes = new WeakMap<readonly PersonalWord[], Map<string, PersonalWord[]>>()
+function personalIndex(words: readonly PersonalWord[]) {
+  const cached = personalIndexes.get(words)
+  if (cached) return cached
+  const groups = new Map<string, PersonalWord[]>()
+  function add(key: string, word: PersonalWord) {
+    const list = groups.get(key)
+    if (list) list.push(word)
+    else groups.set(key, [word])
+  }
+  for (const word of words) {
+    const code = word.code.includes("'") ? codeFor(word.code) : word.code
+    add(code[0], word)
+    if (code.length >= 2) add(code.slice(0, 2), word)
+    if (word.text.length >= 3 && /^\p{Script=Han}{2}/u.test(word.text)) add(word.text.slice(0, 2), word)
+  }
+  personalIndexes.set(words, groups)
+  return groups
+}
+
+function matchingWords(words: PersonalWord[], code: string) {
+  if (words.length < 128) return words
+  const groups = personalIndex(words)
+  const keys = new Set([code[0]])
+  for (let offset = 1; offset + 1 < code.length; offset++) {
+    if (code[offset] !== code[0]) keys.add(code.slice(offset, offset + 2))
+  }
+  return Array.from(keys).flatMap(key => groups.get(key) ?? [])
+}
+
+function personalNext(before: string, pairs: readonly PersonalPair[], words: readonly PersonalWord[]) {
+  const contexts = pairsByContext(pairs)
+  const phrases = personalIndex(words)
+  const day = today()
+  const scores = new Map<string, number>()
+  const offer = (text: string, score: number) => scores.set(text, Math.max(score, scores.get(text) ?? 0))
+  for (let n = Math.min(before.length, contextLimit * 2); n > 0; n--) {
+    const key = before.slice(-n)
+    const list = contexts.get(key)
+    if (list) for (const pair of list) {
+      const strength = strengthOf(pair.uses, pair.at, day)
+      if (pair.manual || strength >= 0.1) offer(pair.text, n * 3 + Math.min(2.9, strength) + (pair.manual ? 4 : 0))
+    }
+    if (n < 2) continue
+    const matches = phrases.get(key.slice(0, 2))
+    if (matches) for (const word of matches) {
+      if (word.text.length <= n || !word.text.startsWith(key)) continue
+      const strength = strengthOf(word.uses, word.at, day)
+      if (word.manual || strength >= 0.8) offer(word.text.slice(n), n * 3 + (word.manual ? 2 : 0) + Math.min(1, strength))
+    }
+  }
+  return [...scores].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([text]) => text)
+}
+
+const phraseRows = new Map<string, number[]>()
+const phraseExtras = new Map<string, Word[]>()
+const phraseCache = new Map<string, string[]>()
+function indexPhrases() {
+  let start = 0
+  for (let i = 0; i < entries.length; i++) {
+    const offset = dictionary.indexOf(' ', start) + 1
+    start = dictionary.indexOf('\n', offset) + 1
+    if (dictionary[offset + 1] === ' ') continue
+    const first = dictionary[offset]
+    const list = phraseRows.get(first)
+    if (list) list.push(offset)
+    else phraseRows.set(first, [offset])
+  }
+  for (const words of full.values()) for (const word of words) {
+    if (word.text.length < 2) continue
+    const first = word.text[0]
+    const list = phraseExtras.get(first)
+    if (list) list.push(word)
+    else phraseExtras.set(first, [word])
+  }
+}
+
+const particles = new Set('的了吗呢吧啊呀哦们是在和也都就还很要会能说去来到过着得地')
 function continuations(start: string) {
-  if (!byStart) {
-    const groups = new Map<string, Continuation[]>()
-    const add = (text: string, weight: number) => {
-      if (text.length < 2 || !/^[\u3400-\u9fff]+$/.test(text)) return
-      for (const key of [text[0], text.slice(0, 2)]) {
-        if (key.length === 2 && text.length === 2) continue
-        const list = groups.get(key)
-        if (list) list.push({ text, weight })
-        else groups.set(key, [{ text, weight }])
-      }
-    }
-    for (let i = 0; i < entries.length; i++) {
-      const row = entries.row(i)
-      const a = row.indexOf(' '), b = row.indexOf(' ', a + 1)
-      const end = row.indexOf(' ', b + 1)
-      add(row.slice(a + 1, b), Math.log(parseInt(row.slice(b + 1, end < 0 ? undefined : end), 36) + 1))
-    }
-    for (const words of full.values()) for (const word of words) add(word.text, word.weight)
-    for (const [key, list] of groups) {
-      list.sort((x, y) => y.weight - x.weight)
-      const unique: Continuation[] = []
-      for (const item of list) {
-        if (!unique.some(other => other.text === item.text)) unique.push(item)
-        if (unique.length >= (key.length === 1 ? 32 : 16)) break
-      }
-      groups.set(key, unique)
-    }
-    byStart = groups
+  const cached = phraseCache.get(start)
+  if (cached) return cached
+  if (!phraseRows.size) indexPhrases()
+  const matches = new Map<string, number>()
+  const add = (rest: string, weight: number) => {
+    if (!rest || rest.length > 6 || !/^[\u3400-\u9fff]+$/.test(rest)) return
+    if (start.length < 3 && rest.length === 1 && !particles.has(rest)) return
+    matches.set(rest, Math.max(weight, matches.get(rest) ?? 0))
   }
-  return byStart.get(start) ?? []
+  for (const offset of phraseRows.get(start[0]) ?? []) {
+    if (!dictionary.startsWith(start, offset)) continue
+    const end = dictionary.indexOf(' ', offset)
+    const count = parseInt(dictionary.slice(end + 1, end + 9), 36)
+    add(dictionary.slice(offset + start.length, end), Math.log(count + 1))
+  }
+  for (const word of phraseExtras.get(start[0]) ?? []) {
+    if (word.text.startsWith(start)) add(word.text.slice(start.length), word.weight)
+  }
+  const results = [...matches].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([rest]) => rest)
+  boundedSet(phraseCache, start, results, 1024)
+  return results
 }
 
-// Single characters that commonly follow almost anything.
-const particles = new Set('的了吗呢吧啊呀哦们是在和也都就还很要会能说去来到过着得地'.split(''))
-
-export function predictNext(before: string, pairs: readonly PersonalPair[] = []): string[] {
-  const result = new Set<string>()
-  const tail = before.slice(-3)
-  if (pairs.length && /[\u3400-\u9fff]$/.test(before)) {
-    const day = today()
-    const last = before.slice(-1), two = before.slice(-2)
-    const scored = new Map<string, number>()
-    for (const pair of pairs) {
-      if (pair.key !== two && pair.key !== last) continue
-      const score = strengthOf(pair.uses, pair.at, day) + (pair.key.length === 2 ? 1 : 0)
-      scored.set(pair.text, Math.max(scored.get(pair.text) ?? 0, score))
-    }
-    for (const [text] of [...scored].sort((a, b) => b[1] - a[1]).slice(0, 3)) result.add(text)
-  }
-  // In a science context, "矩阵的" continues with 秩 迹 特征值, not 朋友 时候.
-  const subject = /[\u3400-\u9fff]$/.test(before) ? scienceContext(before)?.subject : undefined
-  const stem = before.match(/([\u3400-\u9fff]{2,8})的$/)?.[1]
-  if (stem) {
-    for (let n = Math.min(stem.length, 8); n >= 2 && result.size < 6; n--) {
-      for (const rest of termContinuations(stem.slice(-n) + '的')) { result.add(rest); if (result.size >= 6) break }
-    }
-    if (subject !== undefined && result.size < 4) for (const char of scienceSingles[subject].slice(0, 6)) result.add(char)
-  } else if (subject !== undefined) {
-    for (let n = Math.min(6, before.length); n >= 2 && result.size < 3; n--) {
-      const tail = before.slice(-n)
-      if (!/^[\u3400-\u9fff]+$/.test(tail) || !termSubjects.has(tail)) continue
-      for (const rest of termContinuations(tail)) { result.add(rest); if (result.size >= 3) break }
-    }
-  }
-  // The generic "的 → 人 时候 朋友" list does not belong after a technical noun.
-  const minimum = stem && subject !== undefined ? 2 : 1
-  for (let n = Math.min(6, before.length); n >= minimum; n--) {
-    const list = ZH_NEXT_WORDS[before.slice(-n)]
-    if (Array.isArray(list)) for (const item of list) result.add(item)
-    const pair = commonPairs.get(before.slice(-n))
-    if (pair) for (const item of pair) result.add(item)
-    if (result.size >= 6) break
-  }
-  if (result.size < 6 && /[\u3400-\u9fff]$/.test(before)) {
-    for (const item of offlineModelNext(before, 6 - result.size)) result.add(item)
-  }
-  if (result.size < 6 && /[\u3400-\u9fff]$/.test(before)) {
-    // Prefer the longest committed tail; a lone character only at a clause start.
-    const clauseStart = !/[\u3400-\u9fff]/.test(before.slice(-2, -1))
-    for (let n = Math.min(3, tail.length); n >= (clauseStart ? 1 : 2) && result.size < 6; n--) {
-      const context = before.slice(-n)
-      if (!/^[\u3400-\u9fff]+$/.test(context)) continue
-      for (const word of continuations(context.slice(0, 2))) {
-        if (word.text.length <= n || !word.text.startsWith(context)) continue
-        const rest = word.text.slice(n)
-        if (rest.length > 4 || (rest.length === 1 && !particles.has(rest))) continue
+const emptyPairs: readonly PersonalPair[] = []
+const emptyWords: readonly PersonalWord[] = []
+export function predictNext(before: string, pairs = emptyPairs, words = emptyWords): string[] {
+  const han = /\p{Script=Han}$/u.test(before)
+  const result = new Set<string>(han && (pairs.length || words.length) ? personalNext(before, pairs, words) : [])
+  const subject = han ? scienceContext(before)?.subject : undefined
+  const technicalStem = subject !== undefined && before.endsWith('的')
+  const minimum = technicalStem ? 2 : 1
+  const tail = before.slice(-termLength).match(/[\u3400-\u9fff]+$/)?.[0] ?? ''
+  for (let n = Math.max(tail.length, Math.min(8, before.length)); n >= minimum && result.size < 6; n--) {
+    const context = before.slice(-n)
+    const terms = termPrefixes.get(context)
+    if (terms && (n >= 3 || subject !== undefined || termSubjects.has(context))) {
+      for (const rest of terms) {
         result.add(rest)
-        if (result.size >= 6) break
+        if (result.size >= (technicalStem ? 6 : 3)) break
       }
     }
+    const legacy = ZH_NEXT_WORDS[context]
+    if (Array.isArray(legacy)) for (const item of legacy) result.add(item)
+    const next = commonPairs.get(context)
+    if (next) for (const item of next) result.add(item)
+    if (result.size < 6 && n >= 3 && n <= tail.length && !technicalStem) {
+      for (const rest of continuations(context)) result.add(rest)
+    }
+  }
+  if (technicalStem && result.size < 4) for (const char of scienceSingles[subject].slice(0, 6)) result.add(char)
+  if (result.size < 6 && tail && !technicalStem) {
+    for (const rest of continuations(tail.slice(-2))) result.add(rest)
   }
   return [...result].slice(0, 6)
 }
@@ -240,15 +300,18 @@ function spell(code: string, count: number) {
 
 // Split a learned full spelling into exactly `count` syllables to find its shorthand.
 function syllablesOf(code: string, count: number): string[] | undefined {
-  if (count > 24) return undefined
+  if (count > 60 || count > code.length || count * 6 < code.length) return undefined
+  const failed = new Set<number>()
   const walk = (pos: number, left: number): string[] | undefined => {
     if (pos === code.length) return left ? undefined : []
-    if (!left) return undefined
+    const state = pos * (count + 1) + left
+    if (left > code.length - pos || left * 6 < code.length - pos || failed.has(state)) return undefined
     for (let end = Math.min(code.length, pos + 6); end > pos; end--) {
       if (!syllables.has(code.slice(pos, end))) continue
       const rest = walk(end, left - 1)
       if (rest) return [code.slice(pos, end), ...rest]
     }
+    failed.add(state)
     return undefined
   }
   return walk(0, count)
@@ -315,7 +378,7 @@ export const scienceTerms = science.trim().split('\n').map(line => {
   addWord(`${spelling} ${text} ${frequency}`)
   const alternate = spelling.replace("dui'chen'", "dui'cheng'").replace("jia'li'lve'", "jia'li'lue'")
   if (alternate !== spelling) addWord(`${alternate} ${text} ${frequency}`)
-  return { subject, spelling, text }
+  return { subject, spelling, text, frequency: Number(frequency) }
 })
 // Science context: which subject the recent text is about. Terms mentioned in the
 // last few dozen characters lift other terms and the short nouns used with them.
@@ -325,6 +388,14 @@ for (const { subject, text } of scienceTerms) if (!termSubjects.has(text)) termS
 const scienceNouns = new Set([...mathPairs.map(([key]) => key), '函数', '矩阵', '向量', '级数', '积分', '物体', '力']
   .filter(key => key.length >= 2 || key === '力'))
 const termLength = Math.max(...[...termSubjects.keys()].map(text => text.length))
+const termLengths = new Map<string, number[]>()
+for (const text of [...termSubjects.keys(), ...scienceNouns]) {
+  if (text.length < 2 || text.length > termLength) continue
+  const lengths = termLengths.get(text[0]) ?? []
+  if (!lengths.includes(text.length)) lengths.push(text.length)
+  termLengths.set(text[0], lengths)
+}
+for (const lengths of termLengths.values()) lengths.sort((a, b) => b - a)
 // One-character nouns and verbs that are common in proofs and physics but rare elsewhere.
 const scienceSingles: Record<string, string> = {
   '': '解根点值项和式组秩基',
@@ -334,11 +405,14 @@ const discourse = /(?:证明|求证|求解|求出|可得|易知|显然|不妨设
 type ScienceContext = { subject: string; terms: number } | undefined
 let contextKey = '', contextValue: ScienceContext
 export function scienceContext(before: string): ScienceContext {
-  const window = before.slice(-40)
+  const window = before.slice(-40).split(/[。！？!?\n]/).pop()!
   if (window === contextKey) return contextValue
   const counts = new Map<string, number>()
   for (let i = 0; i < window.length; i++) {
-    for (let n = Math.min(termLength, window.length - i); n >= 2; n--) {
+    const lengths = termLengths.get(window[i])
+    if (!lengths) continue
+    for (const n of lengths) {
+      if (i + n > window.length) continue
       const piece = window.slice(i, i + n)
       const subject = termSubjects.get(piece) ?? (scienceNouns.has(piece) ? '' : undefined)
       if (subject === undefined) continue
@@ -383,14 +457,16 @@ function scienceBonus(before: string, text: string) {
   return bonus
 }
 
-/** Terms that extend `stem` (函数 → 极限, 矩阵 → 的秩), science terms first. */
-function termContinuations(stem: string) {
-  const result: string[] = []
-  for (const text of termSubjects.keys()) {
-    if (text.length > stem.length && text.startsWith(stem) && text.length - stem.length <= 5) result.push(text.slice(stem.length))
+const termPrefixes = new Map<string, string[]>()
+for (const { text } of [...scienceTerms].sort((a, b) => b.frequency - a.frequency)) {
+  for (let n = Math.max(2, text.length - 6); n < text.length; n++) {
+    const prefix = text.slice(0, n), rest = text.slice(n)
+    const options = termPrefixes.get(prefix) ?? []
+    if (!options.includes(rest)) options.push(rest)
+    termPrefixes.set(prefix, options)
   }
-  return result.sort((a, b) => a.length - b.length)
 }
+for (const options of termPrefixes.values()) options.sort((a, b) => a.length - b.length)
 
 const hours = ['yi 一', 'liang 两', 'san 三', 'si 四', 'wu 五', 'liu 六', 'qi 七', 'ba 八', 'jiu 九', 'shi 十', "shi'yi 十一", "shi'er 十二"]
 for (const hour of hours) {
@@ -587,7 +663,7 @@ function shortPhrases(code: string, before: string) {
         const target = paths[end] ??= []
         for (const word of abbreviated(tag)) {
           for (const path of paths[start]) {
-            const weight = rank(word, before.slice(-2) + path.text)
+            const weight = rank(word, before.slice(-contextLimit) + path.text)
             const score = path.score + weight - baseWeight - (start ? 1 : 0)
             target.push({text:path.text + word.text, key:path.key + word.code, score})
           }
@@ -738,8 +814,9 @@ function decodeCandidates(raw: string, before: string, personal: PersonalWord[],
   const day = today()
   let maxWordLength = 24, prefixCount = 0
   let custom = ''
-  for (const { text, code: spelling, uses, manual, at } of personal) {
+  for (const { text, code: spelling, uses, manual, at } of matchingWords(personal, code)) {
     const key = spelling.includes("'") ? codeFor(spelling) : spelling
+    if (key[0] !== code[0] && (key.length < 2 || !code.includes(key))) continue
     const exact = key === code
     if (manual && exact && !custom) custom = text
     // Habits fade: a choice made once long ago should not outrank the dictionary forever.
@@ -792,7 +869,7 @@ function decodeCandidates(raw: string, before: string, personal: PersonalWord[],
   for (let i = 0; i < length; i++) {
     const path = lattice[i]?.[0]
     if (!path) continue
-    const left = before.slice(-4) + path.text
+    const left = before.slice(-contextLimit) + path.text
     const rest = code.slice(i)
     // Long technical terms are uncommon. Extend the window only on a real hit.
     const limit = rest.length > maxWordLength && rest.length <= 64 && find(rest) ? length : Math.min(length, i + maxWordLength)
@@ -822,7 +899,7 @@ function decodeCandidates(raw: string, before: string, personal: PersonalWord[],
         }
         const beam = lattice[j] ??= []
         for (const prior of lattice[i]) {
-          const score = prior.score + rank(word, before.slice(-4) + prior.text) - baseWeight
+          const score = prior.score + rank(word, before.slice(-contextLimit) + prior.text) - baseWeight
           offer(beam, prior.text + word.text, score)
         }
       }
@@ -1040,7 +1117,7 @@ function decodeCandidates(raw: string, before: string, personal: PersonalWord[],
         if (!options.size) continue
         const beam = beams[j] ??= []
         for (const prior of from) {
-          const left = before.slice(-4) + prior.text
+          const left = before.slice(-contextLimit) + prior.text
           for (const [word, cost] of options) {
             const edits = prior.edits + (cost ? 1 : 0)
             if (edits > 2) continue
@@ -1210,6 +1287,11 @@ function decodeCandidates(raw: string, before: string, personal: PersonalWord[],
     if (at >= 0 && at <= 1) continue
     const item: Candidate = at >= 0 ? list.splice(at, 1)[0] : { text: word.text, used: raw.length, code: word.code, kind: 'prediction' }
     list.splice(Math.min(1, list.length), 0, item)
+  }
+  const formula = formulaByCode.get(code)
+  if (formula && !seen.has(formula.unicode)) {
+    const label = (formula.unicode.includes('□') ? '模板 ' : '公式 ') + formula.name
+    list.splice(1, 0, { text: formula.unicode, latex: formula.latex, code, label, used: raw.length, kind: 'template' })
   }
   return list
 }

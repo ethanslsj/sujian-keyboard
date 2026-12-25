@@ -1,16 +1,20 @@
+function rowOffsets(text: string) {
+  let count = text.length ? 1 : 0
+  for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) count++
+  const offsets = new Uint32Array(count + 1)
+  let position = 1
+  for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) offsets[position++] = index + 1
+  offsets[count] = text.length + 1
+  return offsets
+}
+
 export class SortedRows {
-  private readonly offsets: Uint32Array
   private readonly prefixes: Uint32Array
   readonly length: number
 
-  constructor(private readonly text: string) {
-    let count = text.length ? 1 : 0
-    for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) count++
+  constructor(private readonly text: string, private readonly offsets = rowOffsets(text)) {
+    const count = offsets.length - 1
     this.length = count
-    this.offsets = new Uint32Array(count + 1)
-    let position = 1
-    for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) this.offsets[position++] = index + 1
-    this.offsets[count] = text.length + 1
     // Index three-letter prefixes to narrow lookups in the large sorted dictionaries.
     this.prefixes = new Uint32Array(count > 1000 ? 26 ** 3 * 2 : 0)
     if (this.prefixes.length) {
