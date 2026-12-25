@@ -273,5 +273,9 @@ test('extended dictionary keeps coherent prefixes and whole-word repairs', () =>
     installExtension(pack.dictionary, pack.hints)
     checkPrefixes()
     checkRepairs()
+    for (const [raw, expected] of [
+      ['edingyi', '定义'], ['esuishi', '随时'], ['suiushi', '随时'],
+      ['shuxueenxi', '数学分析'], ['nihaohijie', '你好世界'],
+    ]) assert.equal(top(raw), expected, raw)
   } finally { installExtension('') }
 })

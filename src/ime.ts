@@ -293,6 +293,40 @@ export function predictNext(before: string, pairs = emptyPairs, words = emptyWor
 }
 
 const syllables = new Set(syllableList.trim().split(/\s+/))
+// Index omitted initials by the remainder of a real syllable. Only try gaps
+// whose untouched prefix and suffix can both be segmented as pinyin.
+const initialsByRemainder = new Map<string, string[]>()
+for (const syllable of syllables) {
+  if (syllable.length < 2 || 'aeioug'.includes(syllable[0])) continue
+  const rest = syllable.slice(1)
+  if (!initialsByRemainder.has(rest)) initialsByRemainder.set(rest, [])
+  initialsByRemainder.get(rest)!.push(syllable[0])
+}
+
+function missingInitials(code: string, visit: (key: string) => void) {
+  const n = code.length
+  const suffix = new Uint8Array(n + 1)
+  suffix[n] = 1
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = Math.min(n, i + 6); j > i; j--) {
+      if (suffix[j] && syllables.has(code.slice(i, j))) { suffix[i] = 1; break }
+    }
+  }
+  const prefix = new Uint8Array(n + 1)
+  prefix[0] = 1
+  for (let i = 0; i < n; i++) {
+    if (!prefix[i]) continue
+    const letters = new Set<string>()
+    for (let j = i + 1; j <= Math.min(n, i + 6); j++) {
+      const part = code.slice(i, j)
+      if (syllables.has(part)) prefix[j] = 1
+      if (!suffix[j]) continue
+      for (const c of initialsByRemainder.get(part) ?? []) letters.add(c)
+    }
+    for (const c of letters) visit(code.slice(0, i) + c + code.slice(i))
+  }
+}
+
 /** Syllables of a spelling separated by apostrophes (gaodengshuxue → gao'deng'shu'xue). */
 function spell(code: string, count: number) {
   return (syllablesOf(code, count) ?? (count > 1 ? undefined : [code]))?.join("'")
@@ -1192,6 +1226,27 @@ function decodeCandidates(raw: string, before: string, personal: PersonalWord[],
     corrections.sort((a, b) => b.score - a.score)
   }
 
+  if (correct && !cuts.length && !knownEnglish && !possessiveEnglish && !exact.length && length >= 4 && length <= 32) {
+    // An extra tap can also look like a missing initial. Prefer a frequent
+    // core reading after deleting one key over an extension-only expansion.
+    let strongDeletion: boolean | undefined
+    missingInitials(code, key => {
+      if (length > 12 && !hasExactSource(key)) return
+      const word = lookup(key)?.[0]
+      if (!word || word.text.length < 2 || word.weight < 7 || word.text === best?.text) return
+      if (!hasExactSource(key) && entries.findExact(key) < 0) {
+        strongDeletion ??= [...code].some((_, i) => {
+          const shorter = code.slice(0, i) + code.slice(i + 1)
+          const match = lookup(shorter)?.[0]
+          return !!match && match.text.length >= 2 && match.weight >= 8.5
+            && (hasExactSource(shorter) || entries.findExact(shorter) >= 0)
+        })
+        if (strongDeletion) return
+      }
+      corrections.push({ key, text: word.text, score: rank(word, before) - baseWeight - 3.5 })
+    })
+    corrections.sort((a, b) => b.score - a.score)
+  }
   const continuationWins = continuationBeatsExact && (!corrections[0] || continuation!.score > corrections[0].score + 1.2)
   const addPrediction = (item: typeof predictions[number]) => push(item.text, item.key, raw.length, 'prediction')
   const addCorrection = (item: typeof corrections[number]) => push(item.text, item.key, raw.length, 'correction')

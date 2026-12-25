@@ -354,6 +354,17 @@ test('committed context is learned and offered as the next suggestion', async ({
   await expect(field).toHaveText('辛苦休息')
 })
 
+test('omitted initial offers an editable correction before committing a term', async ({ page }) => {
+  const field = editor(page)
+  await field.pressSequentially('shuxueenxi')
+  const bar = page.getByRole('region', { name: '候选栏' })
+  await expect(bar.locator('.candidates button').first()).toContainText('数学分析')
+  await bar.getByRole('button', { name: /^shu'xue'fen'xi 改拼音$/ }).click()
+  await expect(field).toHaveText('shuxuefenxi')
+  await field.press('Space')
+  await expect(field).toHaveText('数学分析')
+})
+
 test('a repaired spelling can replace the typed pinyin and keep composing', async ({ page }) => {
   const field = editor(page)
   await field.pressSequentially('woxihuanchigngguo')

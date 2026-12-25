@@ -134,6 +134,24 @@ test('correction repairs adjacent keys and transpositions without losing literal
   assert.equal(candidates('shuxue', '', [], true)[0].kind, undefined)
 })
 
+test('recover omitted initials at valid syllable boundaries without forcing a commit', () => {
+  for (const [raw, code, text] of [
+    ['eijing', 'beijing', '北京'], ['nihaohijie', 'nihaoshijie', '你好世界'],
+    ['shuxueenxi', 'shuxuefenxi', '数学分析'], ['ifenxiaxian', 'jifenxiaxian', '积分下限'],
+    ['zaoshangao', 'zaoshanghao', '早上好'], ['yingiao', 'yingxiao', '营销'],
+  ]) {
+    const list = candidates(raw, '', [], true)
+    assert.equal(list[0].text, text, raw)
+    assert.equal(list[0].kind, 'correction')
+    assert.ok(list.some(c => c.kind === 'respell' && c.code === code))
+    assert.ok(list.some(c => c.kind === 'literal' && c.text === raw))
+    assert.ok(!candidates(raw, '', [], false).some(c => c.kind === 'correction'))
+  }
+  for (const raw of ['niao', 'jinti', 'many', 'python', "xi'an", "shu'xue'en'xi"]) {
+    assert.notEqual(candidates(raw, '', [], true)[0].kind, 'correction', raw)
+  }
+})
+
 test('custom words override frequencies and imported entries are bounded', () => {
   const words = remember([], 'xian', '西安')
   assert.equal(first('xian', '', words), '西安')
